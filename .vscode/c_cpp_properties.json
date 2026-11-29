@@ -1,6 +1,32 @@
 {
 	"configurations": [
 		{
+			"name": "macOS-Apple-Silicon",
+			"includePath": [
+				"${workspaceFolder}/**",
+				"/opt/homebrew/include",
+				"/opt/homebrew/opt/pcre2/include",
+				"/opt/homebrew/opt/curl/include",
+				"/opt/homebrew/opt/libarchive/include",
+				"/opt/homebrew/opt/openssl@3/include",
+				"/opt/homebrew/opt/pango/include/pango-1.0",
+				"/opt/homebrew/opt/glib/include/glib-2.0",
+				"/opt/homebrew/opt/glib/lib/glib-2.0/include",
+				"/opt/homebrew/opt/cairo/include/cairo",
+				"/opt/homebrew/opt/harfbuzz/include/harfbuzz"
+			],
+			"defines": [],
+			"compilerPath": "/usr/bin/clang++",
+			"cStandard": "c17",
+			"cppStandard": "c++20",
+			"intelliSenseMode": "macos-clang-arm64",
+			"compilerArgs": [
+				"-arch",
+				"arm64",
+				"-mmacosx-version-min=15.0"
+			]
+		},
+		{
 			"name": "CachyOS-Clang",
 			"includePath": [
 				"${workspaceFolder}/**"

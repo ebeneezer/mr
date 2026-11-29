@@ -1,10 +1,35 @@
 {
 	"C_Cpp.errorSquiggles": "disabled",
-	"cmake.sourceDirectory": "/home/idoc/mr/tvision",
+	"cmake.sourceDirectory": "${workspaceFolder}/tvision",
 	"terminal.integrated.automationProfile.linux": {
 		"path": "/usr/bin/zsh"
 	},
 	"terminal.integrated.env.linux": {
+		"TERM": "xterm-256color"
+	},
+	"cmake.configureOnOpen": false,
+	"cmake.buildDirectory": "${env:HOME}/Library/Caches/MR/tvision-vscode",
+	"makefile.configureOnOpen": false,
+	"files.watcherExclude": {
+		"**/.git/objects/**": true,
+		"**/tvision/build/**": true,
+		"**/*.o": true
+	},
+	"search.exclude": {
+		"**/tvision/build/**": true
+	},
+	"terminal.integrated.automationProfile.osx": {
+		"path": "/bin/bash",
+		"args": [
+			"--noprofile",
+			"--norc"
+		]
+	},
+	"terminal.integrated.env.osx": {
+		"PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+		"PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+		"CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+		"CCACHE_MAXSIZE": "10G",
 		"TERM": "xterm-256color"
 	}
 }

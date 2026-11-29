@@ -8,7 +8,7 @@
 			"program": "${workspaceFolder}/mr",
 			"args": [],
 			"cwd": "${workspaceFolder}",
-			"preLaunchTask": "Rebuild mr (Clean & Neu)",
+			"preLaunchTask": "Build mr (Inkrementell)",
 			"terminal" :  "integrated",
 			"env": {
 				"TERM": "xterm-256color"

@@ -4,7 +4,7 @@
         {
             "id": "boltRunArguments",
             "type": "promptString",
-            "description": "Optionale Argumente für den profilierten MR-Lauf:",
+            "description": "Optionale Argumente f\u00fcr den profilierten MR-Lauf:",
             "default": ""
         }
     ],
@@ -17,7 +17,10 @@
                 "CXX=clang++",
                 "CC=clang"
             ],
-            "group": "build",
+            "group": {
+                "kind": "build",
+                "isDefault": true
+            },
             "problemMatcher": [
                 "$gcc"
             ],
@@ -25,6 +28,23 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "CXX=clang++",
+                    "CC=clang",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
@@ -44,6 +64,24 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "TVISION_AUTO_SYNC=1",
+                    "CXX=clang++",
+                    "CC=clang",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
@@ -62,6 +100,25 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "clean",
+                    "all",
+                    "CXX=/usr/bin/clang++",
+                    "CC=/usr/bin/clang",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
@@ -80,6 +137,26 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "clean",
+                    "all",
+                    "CXX=/usr/bin/clang++",
+                    "CC=/usr/bin/clang",
+                    "PATCH=/opt/homebrew/bin/gpatch",
+                    "TVISION_AUTO_SYNC=1"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
@@ -95,6 +172,22 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "compile-manuals",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
@@ -111,6 +204,13 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/bin/sh",
+                "args": [
+                    "-c",
+                    "echo \"BOLT/perf optimization requires a Linux build host.\" >&2; exit 2"
+                ]
             }
         },
         {
@@ -127,6 +227,13 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/bin/sh",
+                "args": [
+                    "-c",
+                    "echo \"BOLT/perf optimization requires a Linux build host.\" >&2; exit 2"
+                ]
             }
         },
         {
@@ -142,6 +249,13 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/bin/sh",
+                "args": [
+                    "-c",
+                    "echo \"BOLT/perf optimization requires a Linux build host.\" >&2; exit 2"
+                ]
             }
         },
         {
@@ -156,10 +270,17 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/bin/sh",
+                "args": [
+                    "-c",
+                    "echo \"BOLT/perf optimization requires a Linux build host.\" >&2; exit 2"
+                ]
             }
         },
         {
-            "label": "BOLT: Artefakte löschen",
+            "label": "BOLT: Artefakte l\u00f6schen",
             "type": "shell",
             "command": "make",
             "args": [
@@ -170,6 +291,13 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/bin/sh",
+                "args": [
+                    "-c",
+                    "echo \"BOLT/perf optimization requires a Linux build host.\" >&2; exit 2"
+                ]
             }
         },
         {
@@ -185,6 +313,22 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "context-tar",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
@@ -200,10 +344,26 @@
                 "echo": true,
                 "reveal": "always",
                 "clear": true
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "tar-archives",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
             }
         },
         {
-            "label": "MRMAC Reference im externen PDF-Viewer öffnen",
+            "label": "MRMAC Reference im externen PDF-Viewer \u00f6ffnen",
             "type": "shell",
             "command": "xdg-open",
             "args": [
@@ -214,7 +374,95 @@
                 "echo": true,
                 "reveal": "never",
                 "clear": false
+            },
+            "osx": {
+                "command": "/usr/bin/open"
             }
+        },
+        {
+            "label": "Build helpers and probes",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "mrfoldtrainer",
+                "mrindenttrainer",
+                "mroutlinetrainer",
+                "stage-profile-probe",
+                "basic-language-probe",
+                "workspace-service-context-probe"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "mrfoldtrainer",
+                    "mrindenttrainer",
+                    "mroutlinetrainer",
+                    "stage-profile-probe",
+                    "basic-language-probe",
+                    "workspace-service-context-probe",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
+            },
+            "problemMatcher": [
+                "$gcc"
+            ]
+        },
+        {
+            "label": "Test MRMAC v1",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "mrmac-v1-check"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}"
+            },
+            "osx": {
+                "command": "/opt/homebrew/bin/gmake",
+                "args": [
+                    "mrmac-v1-check",
+                    "PATCH=/opt/homebrew/bin/gpatch"
+                ],
+                "options": {
+                    "env": {
+                        "PATH": "/opt/homebrew/opt/make/libexec/gnubin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/opt/llvm/bin:/Library/TeX/texbin",
+                        "PKG_CONFIG_PATH": "/opt/homebrew/opt/curl/lib/pkgconfig:/opt/homebrew/opt/libarchive/lib/pkgconfig:/opt/homebrew/opt/openssl@3/lib/pkgconfig",
+                        "CCACHE_DIR": "${env:HOME}/Library/Caches/MR/ccache",
+                        "CCACHE_MAXSIZE": "10G",
+                        "TERM": "xterm-256color"
+                    }
+                }
+            },
+            "problemMatcher": [
+                "$gcc"
+            ]
+        },
+        {
+            "label": "GitHub Actions: open workflow runs",
+            "type": "shell",
+            "command": "xdg-open",
+            "args": [
+                "https://github.com/ebeneezer/MR/actions"
+            ],
+            "osx": {
+                "command": "/usr/bin/open"
+            },
+            "problemMatcher": []
         }
-    ]
+    ],
+    "options": {
+        "cwd": "${workspaceFolder}"
+    }
 }
