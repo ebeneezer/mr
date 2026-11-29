@@ -1,0 +1,83 @@
+#!/bin/sh
+set -eu
+
+minimum="@MR_MINIMUM_MACOS@"
+prefix="${HOME:+$HOME/.local}"
+case "$#" in
+	0) ;;
+	1)
+		case "$1" in
+			--help) printf 'Usage: ./install.sh [--prefix PATH]\nDefault prefix: $HOME/.local\n'; exit 0 ;;
+			--prefix=*) prefix=${1#--prefix=} ;;
+			*) printf 'Usage: ./install.sh [--prefix PATH]\n' >&2; exit 2 ;;
+		esac ;;
+	2)
+		[ "$1" = --prefix ] || { printf 'Usage: ./install.sh [--prefix PATH]\n' >&2; exit 2; }
+		prefix=$2 ;;
+	*) printf 'Usage: ./install.sh [--prefix PATH]\n' >&2; exit 2 ;;
+esac
+
+case "$prefix" in
+	/*) ;;
+	*) printf 'Installation prefix must be an absolute path.\n' >&2; exit 2 ;;
+esac
+if [ "$(uname -s)" != Darwin ] || [ "$(uname -m)" != arm64 ]; then
+	printf 'This package requires Apple Silicon and a native macOS shell.\n' >&2
+	exit 1
+fi
+if ! sw_vers -productVersion | awk -F. -v minimum="$minimum" '
+	BEGIN { split(minimum, required, ".") }
+	{ for (i = 1; i <= 3; i++) {
+		if ($i + 0 > required[i] + 0) exit 0
+		if ($i + 0 < required[i] + 0) exit 1
+	}}
+'; then
+	printf 'This package requires macOS %s or later.\n' "$minimum" >&2
+	exit 1
+fi
+if [ -z "${XDG_CONFIG_HOME:-}" ] && [ -z "${HOME:-}" ]; then
+	printf 'Set XDG_CONFIG_HOME or HOME before installing MR.\n' >&2
+	exit 1
+fi
+
+package=$(CDPATH= cd "$(dirname "$0")" && pwd)
+launcher="$prefix/bin/mr"
+macro_directory="${XDG_CONFIG_HOME:-${HOME:-}/.config}/mr/macros"
+
+if [ -L "$launcher" ]; then
+	case "$(readlink "$launcher")" in
+		../libexec/mr/release.*/bin/mr) ;;
+		*) printf 'An unrelated command already exists at %s.\n' "$launcher" >&2; exit 1 ;;
+	esac
+elif [ -e "$launcher" ]; then
+	printf 'An existing command already occupies %s.\n' "$launcher" >&2
+	exit 1
+fi
+
+test -s "$package/bin/mr.hlp"
+test -d "$package/lib"
+test -d "$package/share/mr/macros"
+"$package/bin/mr" --version
+mkdir -p "$prefix/libexec/mr" "$prefix/bin" "$macro_directory"
+bundle=$(mktemp -d "$prefix/libexec/mr/release.XXXXXX")
+link_directory=
+target="../libexec/mr/${bundle##*/}/bin/mr"
+cleanup() {
+	if [ -n "$link_directory" ]; then rm -rf "$link_directory"; fi
+	if [ "$(readlink "$launcher" 2>/dev/null || true)" != "$target" ]; then rm -rf "$bundle"; fi
+}
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
+chmod 0755 "$bundle"
+cp -R "$package/bin" "$package/lib" "$package/share" "$bundle"
+find "$package/share/mr/macros" -type f -name '*.mrmac' -print |
+	while IFS= read -r macro; do
+		destination="$macro_directory/${macro#"$package/share/mr/macros/"}"
+		mkdir -p "$(dirname "$destination")"
+		cp -n "$macro" "$destination"
+	done
+
+link_directory=$(mktemp -d "$prefix/bin/.mr-install.XXXXXX")
+ln -s "$target" "$link_directory/mr"
+mv -fh "$link_directory/mr" "$launcher"
+printf 'Installed %s\nUser macros: %s\n' "$launcher" "$macro_directory"
