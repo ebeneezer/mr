@@ -74,27 +74,58 @@ jobs:
           ./mr --help | grep -F "terminal-based programmer's editor"
           tar -czf "$RUNNER_TEMP/mr-native-build.tar.gz" mr mr.hlp
 
-      - name: Check startup and the installed help path in a terminal
+      - name: Package MR for macOS
+        if: runner.os == 'macOS'
+        timeout-minutes: 4
+        run: |
+          cd "$MR_SOURCE"
+          gmake release-zip-macos CXX=clang++ PATCH=gpatch MR_RELEASE_EPOCH="$MR_BUILD_EPOCH" \
+            MR_RELEASE_OUTPUT_DIR="$RUNNER_TEMP/mr-macos-release"
+
+      - name: Check the editor in a terminal
         timeout-minutes: 2
         shell: bash
         run: |
+          if [ "$RUNNER_OS" = macOS ]; then
+            test "$(sw_vers -productVersion | cut -d. -f1)" = 15
+            cd "$RUNNER_TEMP/mr-macos-release"
+            shasum -a 256 -c ./*.zip.sha256
+            MR_UNPACKED=$(mktemp -d "$RUNNER_TEMP/mr-install.XXXXXX")
+            ditto -x -k ./*.zip "$MR_UNPACKED"
+            export MR_UNPACKED MR_BREW_PREFIX="$(brew --prefix)"
+          fi
           python3 -u - "$MR_SOURCE/mr" <<'PY'
           import fcntl, os, pty, re, select, struct, subprocess, sys, tempfile, termios, time
           from pathlib import Path
 
           executable = sys.argv[1]
+          package = os.environ.get('MR_UNPACKED')
           with tempfile.TemporaryDirectory(prefix='mr-native-smoke-') as directory:
+              home = Path(directory)
               config = Path(directory) / 'mr'
-              (config / 'macros').mkdir(parents=True)
+              environment = dict(os.environ, TERM='xterm-256color', XDG_CONFIG_HOME=directory, TVISION_USE_STDIO='1')
+              command = [executable]
+              if package:
+                  brew = os.environ['MR_BREW_PREFIX']
+                  sandbox = ['/usr/bin/sandbox-exec', '-p',
+                             f'(version 1) (allow default) (deny file-read* (subpath "{brew}"))']
+                  environment = dict(PATH='/usr/bin:/bin:/usr/sbin:/sbin', HOME=directory,
+                                     XDG_CONFIG_HOME=directory, TERM='xterm-256color',
+                                     LC_ALL='en_US.UTF-8', TVISION_USE_STDIO='1')
+                  prefix = home / 'custom prefix'
+                  installer, = Path(package).glob('*/install.sh')
+                  subprocess.run([*sandbox, '/bin/test', '!', '-r', f'{brew}/bin/brew'], env=environment, check=True)
+                  subprocess.run([*sandbox, installer, '--prefix', prefix], cwd=home, env=environment, check=True)
+                  command = [*sandbox, prefix / 'bin/mr', '--run-macro', config / 'macros/MRComfortExtensions.mrmac']
+              (config / 'macros').mkdir(parents=True, exist_ok=True)
               document = Path(directory) / 'smoke.txt'
               document.write_text('MR_NATIVE_TERMINAL_SMOKE\n')
               terminal, slave = pty.openpty()
               fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
               os.set_blocking(terminal, False)
-              environment = dict(os.environ, TERM='xterm-256color', XDG_CONFIG_HOME=directory, TVISION_USE_STDIO='1')
               print('Starting the editor in a pseudoterminal')
               try:
-                  editor = subprocess.Popen([executable, str(document)], cwd=directory, env=environment,
+                  editor = subprocess.Popen([*command, document], cwd=directory, env=environment,
                                             stdin=slave, stdout=slave, stderr=slave, start_new_session=True)
               finally:
                   os.close(slave)
@@ -125,6 +156,24 @@ jobs:
                   os.write(terminal, b'\x1b')
                   expect(b'LoadBlk')
                   print('Help closed and editor commands are visible')
+                  if package:
+                      os.write(terminal, b'PACKAGE_EDIT\x1bOQ\x1b[27;3;102~')
+                      expect(b'Export to')
+                      os.write(terminal, b'p')
+                      expect(b'EXPORT TO PDF')
+                      os.write(terminal, b'\x1b[27;3;114~80\x1b[27;3;100~')
+                      pdf_path = document.with_suffix('.pdf')
+                      deadline = time.monotonic() + 15
+                      while not pdf_path.is_file() or not pdf_path.read_bytes().endswith(b'%%EOF\n'):
+                          if time.monotonic() >= deadline:
+                              raise RuntimeError('The editor did not finish exporting the PDF.')
+                          if select.select([terminal], [], [], 0.1)[0]:
+                              os.read(terminal, 16384)
+                      saved = document.read_bytes()
+                      assert saved.count(b'MR_NATIVE_TERMINAL_SMOKE') == 2 and b'PACKAGE_EDIT' in saved, saved
+                      pdf = pdf_path.read_bytes()
+                      assert pdf.startswith(b'%PDF-') and b'/Font' in pdf
+                      print('The installed editor ran a bundled macro, saved the document, and exported a PDF')
                   # Encode Alt-X explicitly as an xterm modifyOtherKeys event.
                   os.write(terminal, b'\x1b[27;3;120~')
                   deadline = time.monotonic() + 10
@@ -150,4 +199,11 @@ jobs:
         with:
           name: mr-${{ matrix.platform }}
           path: ${{ runner.temp }}/mr-native-build.tar.gz
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7.0.2
+        if: runner.os == 'macOS'
+        with:
+          name: mr-macos-arm64-package
+          path: ${{ runner.temp }}/mr-macos-release/*.zip*
           if-no-files-found: error

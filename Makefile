@@ -255,6 +255,7 @@ MR_RELEASE_PCRE2_DEV_PACKAGE ?= libpcre2-dev_10.42-1_amd64.deb
 MR_RELEASE_PCRE2_DEV_SHA256 ?= f0ff485a26daae8f742a1566426f0d98f06cdaf19ee0cc24764e09eff1c99257
 MR_RELEASE_OUTPUT_DIR ?= $(TMP_BASE_DIR)/mr-release
 MR_RELEASE_INSTALLER = install.sh
+PYTHON3 ?= python3
 MR_RELEASE_CHANGED ?=
 MR_RELEASE_SIGNING_KEY ?=
 OPENSSL ?= openssl
@@ -544,7 +545,7 @@ C_OBJECTS = $(C_SOURCES:.c=.o)
 	mrfoldtrainer mrindenttrainer mroutlinetrainer stage-profile-probe basic-language-probe mrmac-v1-check phase1-repro-probe workspace-service-context-probe \
 	bolt-seed bolt-seed-gcc bolt-seed-clang bolt-record bolt-optimize bolt-clean \
 	compile-manuals \
-	release-zip \
+	release-zip release-zip-macos \
 	FORCE \
 	compile-commands lint-file context-tar tar-archives
 
@@ -596,6 +597,13 @@ compile-manuals:
 	(cd $(MANUAL_DIRECTORY) && $(MAKEINDEX) mr-users-manual); \
 	(cd $(MANUAL_DIRECTORY) && $(PDFLATEX) -halt-on-error -interaction=nonstopmode mr-users-manual.tex); \
 	(cd $(MANUAL_DIRECTORY) && $(PDFLATEX) -halt-on-error -interaction=nonstopmode mr-users-manual.tex)
+
+release-zip-macos:
+	@test "$(MR_HOST_OS)" = Darwin && test "$$(uname -m)" = arm64 || { echo "release-zip-macos requires macOS arm64." >&2; exit 1; }
+	+$(MAKE) all MR_BUILD_EPOCH="$(MR_RELEASE_EPOCH)"
+	$(PYTHON3) ./package-macos.py "$(MR_RELEASE_VERSION)" "$(MR_RELEASE_EPOCH)" "$(MACOSX_DEPLOYMENT_TARGET)" \
+		"$(MR_RELEASE_OUTPUT_DIR)" "$(TARGET)" "$(HELP_HYPERTEXT_COMPILED)" \
+		--manuals $(MR_RELEASE_MANUALS) --macros $(MR_RELEASE_MACROS)
 
 release-zip:
 	@set -eu; \
