@@ -162,10 +162,16 @@ jobs:
                       os.write(terminal, b'p')
                       expect(b'EXPORT TO PDF')
                       os.write(terminal, b'\x1b[27;3;114~80\x1b[27;3;100~')
-                      expect(b'PDF exported:')
+                      pdf_path = document.with_suffix('.pdf')
+                      deadline = time.monotonic() + 15
+                      while not pdf_path.is_file() or not pdf_path.read_bytes().endswith(b'%%EOF\n'):
+                          if time.monotonic() >= deadline:
+                              raise RuntimeError('The editor did not finish exporting the PDF.')
+                          if select.select([terminal], [], [], 0.1)[0]:
+                              os.read(terminal, 16384)
                       saved = document.read_bytes()
                       assert saved.count(b'MR_NATIVE_TERMINAL_SMOKE') == 2 and b'PACKAGE_EDIT' in saved, saved
-                      pdf = document.with_suffix('.pdf').read_bytes()
+                      pdf = pdf_path.read_bytes()
                       assert pdf.startswith(b'%PDF-') and b'/Font' in pdf
                       print('The installed editor ran a bundled macro, saved the document, and exported a PDF')
                   # Encode Alt-X explicitly as an xterm modifyOtherKeys event.
