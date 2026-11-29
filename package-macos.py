@@ -46,10 +46,19 @@ def system_library(name):
     return name.startswith(("/usr/lib/", "/System/Library/"))
 
 
+def resolve_load_path(name, original, executable):
+    if name.startswith("@loader_path/"):
+        return original.parent / name.removeprefix("@loader_path/")
+    if name.startswith("@executable_path/"):
+        return executable.parent / name.removeprefix("@executable_path/")
+    return Path(name)
+
+
 def bundle_libraries(executable, staged_executable, library_directory, minimum):
     cellar = Path(output("brew", "--cellar")).resolve(strict=True)
+    executable = executable.resolve()
     library_directory.mkdir()
-    pending = {executable.resolve(): staged_executable}
+    pending = {executable: staged_executable}
     libraries = {}
     kegs = set()
     while pending:
@@ -63,11 +72,12 @@ def bundle_libraries(executable, staged_executable, library_directory, minimum):
         for name in names:
             if system_library(name):
                 continue
-            if name.startswith("@loader_path/"):
-                source = original.parent / name.removeprefix("@loader_path/")
-            else:
-                source = Path(name)
-            if not source.is_absolute():
+            candidates = [
+                resolve_load_path(rpath, original, executable) / name.removeprefix("@rpath/")
+                for rpath in rpaths
+            ] if name.startswith("@rpath/") else [resolve_load_path(name, original, executable)]
+            source = next((path for path in candidates if path.is_absolute() and path.is_file()), None)
+            if source is None:
                 raise ValueError(f"{original}: cannot resolve dependency {name}")
             source = source.resolve(strict=True)
             relative = source.relative_to(cellar)
