@@ -74,7 +74,9 @@ find "$package/share/mr/macros" -type f -name '*.mrmac' -print |
 	while IFS= read -r macro; do
 		destination="$macro_directory/${macro#"$package/share/mr/macros/"}"
 		mkdir -p "$(dirname "$destination")"
-		cp -n "$macro" "$destination"
+		if [ ! -e "$destination" ] && [ ! -L "$destination" ]; then
+			cp -n "$macro" "$destination"
+		fi
 	done
 
 link_directory=$(mktemp -d "$prefix/bin/.mr-install.XXXXXX")
