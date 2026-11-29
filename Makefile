@@ -46,6 +46,7 @@ MR_BUILD_EPOCH := $(shell date +%s)
 TMP_BASE_DIR ?= $(if $(TMPDIR),$(TMPDIR),/tmp)
 TMP_COMPILER_LAUNCHER := $(abspath ./mr-compiler-temp.sh)
 TMP_RUN = $(TMP_COMPILER_LAUNCHER)
+MR_HOST_OS := $(shell uname -s)
 
 TVISION_SOURCE_DIR = ./tvision
 TVISION_PATCH_DIR ?= ./patches
@@ -54,10 +55,17 @@ TVISION_LOCAL_PATCH_STAMP ?= $(TVISION_SOURCE_DIR)/.mr-patches-applied
 TVISION_UPSTREAM_URL ?= https://github.com/magiblot/tvision.git
 TVISION_UPSTREAM_REF ?= master
 TVISION_ACTIVE_SOURCE_DIR := $(TVISION_SOURCE_DIR)
-TVISION_ACTIVE_BUILD_DIR := $(TVISION_SOURCE_DIR)/build
-
+ifeq ($(MR_HOST_OS),Darwin)
+MACOSX_DEPLOYMENT_TARGET ?= 15.0
+MR_PLATFORM_FLAGS = -arch arm64 -mmacosx-version-min=$(MACOSX_DEPLOYMENT_TARGET)
+TVISION_PLATFORM_FLAGS = -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_OSX_DEPLOYMENT_TARGET=$(MACOSX_DEPLOYMENT_TARGET)
+PCRE2_CFLAGS := $(shell $(PKG_CONFIG) --cflags libpcre2-8 2>/dev/null)
+PCRE2_LIB ?= $(shell $(PKG_CONFIG) --libs libpcre2-8 2>/dev/null)
+else
 PCRE2_LIB ?= $(shell if [ -e /usr/lib/libpcre2-8.so ]; then echo /usr/lib/libpcre2-8.so; else echo /usr/lib/x86_64-linux-gnu/libpcre2-8.so; fi)
 PCRE2_HEADER ?= /usr/include/pcre2.h
+MR_BUILD_FAILURE_SIGNAL = || { paplay --volume=25000 /usr/share/sounds/ocean/stereo/battery-caution.oga; exit 1; }
+endif
 
 PDF_EXPORT_CFLAGS := $(shell $(PKG_CONFIG) --cflags pangocairo cairo 2>/dev/null)
 PDF_EXPORT_LIBS := $(shell $(PKG_CONFIG) --libs pangocairo cairo 2>/dev/null)
@@ -65,7 +73,7 @@ UPDATE_CFLAGS := $(shell $(PKG_CONFIG) --cflags libcurl libarchive openssl 2>/de
 UPDATE_LIBS := $(shell $(PKG_CONFIG) --libs libcurl libarchive openssl 2>/dev/null)
 
 # Include paths
-INCLUDES = -I$(TVISION_ACTIVE_SOURCE_DIR)/include -I./mrmac -I./piecetable -I./ui -I./coprocessor -I./diff -I./app -I./app/commands -I./dialogs -I./config -I./keymap $(PDF_EXPORT_CFLAGS) $(UPDATE_CFLAGS)
+INCLUDES = -I$(TVISION_ACTIVE_SOURCE_DIR)/include -I./mrmac -I./piecetable -I./ui -I./coprocessor -I./diff -I./app -I./app/commands -I./dialogs -I./config -I./keymap $(PDF_EXPORT_CFLAGS) $(UPDATE_CFLAGS) $(PCRE2_CFLAGS)
 
 # Language/runtime configuration.
 CXXSTD ?= gnu++20
@@ -76,15 +84,15 @@ MR_LINK_START_FILES ?=
 MR_LINK_END_FILES ?=
 
 # Optimized normal-build flags
-CXXFLAGS = -Wall -O3 $(ARCH_FLAGS) -std=$(CXXSTD) $(PTHREAD_FLAGS) $(INCLUDES)
-CFLAGS = -Wall -O3 $(ARCH_FLAGS) $(INCLUDES)
+CXXFLAGS = -Wall -O3 $(ARCH_FLAGS) $(MR_PLATFORM_FLAGS) -std=$(CXXSTD) $(PTHREAD_FLAGS) $(INCLUDES)
+CFLAGS = -Wall -O3 $(ARCH_FLAGS) $(MR_PLATFORM_FLAGS) $(INCLUDES)
 
-TVISION_BUILD_DIR = $(TVISION_ACTIVE_BUILD_DIR)
+TVISION_BUILD_DIR ?= $(TVISION_SOURCE_DIR)/build
 TVISION_LIB = $(TVISION_BUILD_DIR)/libtvision.a
 TVISION_TOOLCHAIN_STAMP = $(TVISION_BUILD_DIR)/.mr-toolchain
 TVISION_C_COMPILER := $(shell command -v $(CC) 2>/dev/null || echo $(CC))
 TVISION_CXX_COMPILER := $(shell command -v $(CXX) 2>/dev/null || echo $(CXX))
-TVISION_TOOLCHAIN_SIGNATURE := $(TVISION_C_COMPILER)|$(TVISION_CXX_COMPILER)|$(TMP_COMPILER_LAUNCHER)|$(ARCH_FLAGS)
+TVISION_TOOLCHAIN_SIGNATURE := $(TVISION_C_COMPILER)|$(TVISION_CXX_COMPILER)|$(TMP_COMPILER_LAUNCHER)|$(ARCH_FLAGS)$(TVISION_PLATFORM_FLAGS)
 TVISION_CMAKE_FLAGS = \
 	-DCMAKE_BUILD_TYPE=Debug \
 	-DCMAKE_C_FLAGS_DEBUG="-g -O3 $(ARCH_FLAGS)" \
@@ -99,13 +107,19 @@ TVISION_CMAKE_FLAGS = \
 	-DTV_BUILD_EXAMPLES=ON \
 	-DTV_BUILD_TESTS=OFF \
 	-DTV_BUILD_AVSCOLOR=OFF \
-	-DTV_OPTIMIZE_BUILD=OFF
+	-DTV_OPTIMIZE_BUILD=OFF \
+	$(TVISION_PLATFORM_FLAGS)
 
 # Linker paths and libraries
+ifeq ($(MR_HOST_OS),Darwin)
+NCURSESW_LIB ?= -lncurses
+LDFLAGS = $(PTHREAD_FLAGS) $(TVISION_LIB) $(PCRE2_LIB) $(NCURSESW_LIB) $(PDF_EXPORT_LIBS) $(UPDATE_LIBS) $(MR_PLATFORM_FLAGS) $(ARCH_LDFLAGS)
+else
 NCURSESW_LIB ?= $(shell if [ -e /lib/x86_64-linux-gnu/libncursesw.so.6 ]; then echo -l:libncursesw.so.6; else echo -lncursesw; fi)
 GPM_LIB ?= $(shell if [ -e /lib/x86_64-linux-gnu/libgpm.so.2 ]; then echo -l:libgpm.so.2; else echo -lgpm; fi)
 TINFO_LIB ?= $(shell if [ -e /lib/x86_64-linux-gnu/libtinfo.so.6 ]; then echo -l:libtinfo.so.6; else echo -ltinfo; fi)
 LDFLAGS = $(PTHREAD_FLAGS) $(TVISION_LIB) $(PCRE2_LIB) $(NCURSESW_LIB) $(GPM_LIB) $(TINFO_LIB) $(PDF_EXPORT_LIBS) $(UPDATE_LIBS) -ldl -Wl,--strip-debug $(ARCH_LDFLAGS)
+endif
 
 TARGET = mr
 MRFOLDTRAINER_TARGET = trainers/foldtrainer/mrfoldtrainer
@@ -818,17 +832,17 @@ $(TVISION_LOCAL_PATCH_STAMP): $(TVISION_PATCHES) Makefile
 	touch $(TVISION_LOCAL_PATCH_STAMP)
 
 tvision-build: $(TVISION_SOURCE_DIR)/CMakeLists.txt $(TVISION_SOURCE_DIR)/source/CMakeLists.txt $(TVISION_LOCAL_PATCH_STAMP) $(TMP_COMPILER_LAUNCHER)
-	@mkdir -p $(TVISION_SOURCE_DIR)/build
-	@if [ ! -f $(TVISION_SOURCE_DIR)/build/CMakeCache.txt ] || \
-		[ Makefile -nt $(TVISION_SOURCE_DIR)/build/CMakeCache.txt ] || \
-		[ $(TVISION_SOURCE_DIR)/CMakeLists.txt -nt $(TVISION_SOURCE_DIR)/build/CMakeCache.txt ] || \
-		[ $(TVISION_SOURCE_DIR)/source/CMakeLists.txt -nt $(TVISION_SOURCE_DIR)/build/CMakeCache.txt ] || \
+	@mkdir -p $(TVISION_BUILD_DIR)
+	@if [ ! -f $(TVISION_BUILD_DIR)/CMakeCache.txt ] || \
+		[ Makefile -nt $(TVISION_BUILD_DIR)/CMakeCache.txt ] || \
+		[ $(TVISION_SOURCE_DIR)/CMakeLists.txt -nt $(TVISION_BUILD_DIR)/CMakeCache.txt ] || \
+		[ $(TVISION_SOURCE_DIR)/source/CMakeLists.txt -nt $(TVISION_BUILD_DIR)/CMakeCache.txt ] || \
 		[ ! -f $(TVISION_TOOLCHAIN_STAMP) ] || \
 		[ "$$(cat $(TVISION_TOOLCHAIN_STAMP) 2>/dev/null)" != "$(TVISION_TOOLCHAIN_SIGNATURE)" ]; then \
-		$(CMAKE) -S $(TVISION_SOURCE_DIR) -B $(TVISION_SOURCE_DIR)/build $(TVISION_CMAKE_FLAGS); \
+		$(CMAKE) -S $(TVISION_SOURCE_DIR) -B $(TVISION_BUILD_DIR) $(TVISION_CMAKE_FLAGS) && \
 		printf '%s\n' "$(TVISION_TOOLCHAIN_SIGNATURE)" > $(TVISION_TOOLCHAIN_STAMP); \
 	fi
-	+$(CMAKE) --build $(TVISION_SOURCE_DIR)/build --target tvision
+	+$(CMAKE) --build $(TVISION_BUILD_DIR) --target tvision
 
 $(TVISION_LIB): tvision-build
 	@test -f $(TVISION_LIB)
@@ -839,9 +853,13 @@ $(TVHC_BUILD_STAMP): Makefile $(TVISION_SOURCE_DIR)/CMakeLists.txt $(TVISION_SOU
 	@touch $@
 
 pcre2-check:
+ifeq ($(MR_HOST_OS),Darwin)
+	@$(PKG_CONFIG) --exists libpcre2-8 || { echo "Missing PCRE2 development package." >&2; exit 1; }
+else
 	@test -f $(PCRE2_LIB)
 	@test -f $(PCRE2_HEADER)
 	@echo "Using system PCRE2: $(PCRE2_LIB) / $(PCRE2_HEADER)"
+endif
 
 update-deps-check:
 	@$(PKG_CONFIG) --exists libcurl libarchive openssl || { echo "Missing updater development packages: libcurl, libarchive, or OpenSSL." >&2; exit 1; }
@@ -877,7 +895,7 @@ tvision-sync-safe: tvision-subtree-pull
 	$(MAKE) tvision-apply-patches
 
 clean-tvision:
-	rm -rf $(TVISION_SOURCE_DIR)/build $(TVISION_LOCAL_PATCH_STAMP)
+	rm -rf $(TVISION_BUILD_DIR) $(TVISION_LOCAL_PATCH_STAMP)
 
 rebuild-tvision: clean-tvision $(TVISION_LIB)
 
@@ -898,6 +916,8 @@ mrmac/mrmac.o: mrmac/mrmac.c mrmac/mrmac.h
 # 2. Dependencies for C++ compilation
 $(CXX_OBJECTS): | $(ABOUT_QUOTES_GENERATED) $(HELP_MARKDOWN_GENERATED)
 $(HELP_CONTEXT_OBJECTS): $(HELP_TOPICS_GENERATED)
+app/MRUpdateInstall.o app/commands/MRExternalCommand.o app/commands/MRLogViewer.o app/services/MRGdbSession.o \
+config/settings/MRSettingsCompilerProfiles.o config/settings/MRSettingsPaths.o mrmac/vm/MRVMProcessRuntime.o ui/MRHelpSystem.o: app/utils/MRFileIOUtils.hpp
 
 mr.o: mr.cpp mrmac/MRVM.hpp app/MREditorApp.hpp app/MRPrivilegedFileBroker.hpp app/MRVersion.hpp $(HELP_MARKDOWN_GENERATED)
 app/MRPrivilegedFileBroker.o: app/MRPrivilegedFileBroker.cpp app/MRPrivilegedFileBroker.hpp
@@ -1094,9 +1114,11 @@ app/services/MRWorkspaceServiceContext.o: app/services/MRWorkspaceServiceContext
 $(MR_WORKSPACE_SERVICE_CONTEXT_PROBE_OBJECT): $(MR_WORKSPACE_SERVICE_CONTEXT_PROBE_SOURCE) app/services/MRWorkspaceServiceContext.hpp
 # 3. Linker call
 $(TARGET): $(TVISION_LIB) $(CXX_OBJECTS) $(C_OBJECTS) | pcre2-check update-deps-check $(HELP_HYPERTEXT_COMPILED)
-	$(TMP_RUN) $(CXX) -o $@ $(MR_LINK_START_FILES) $^ $(LDFLAGS) $(MR_LINK_END_FILES) || { paplay --volume=25000 /usr/share/sounds/ocean/stereo/battery-caution.oga; exit 1; }
+	$(TMP_RUN) $(CXX) -o $@ $(MR_LINK_START_FILES) $^ $(LDFLAGS) $(MR_LINK_END_FILES) $(MR_BUILD_FAILURE_SIGNAL)
+ifneq ($(MR_HOST_OS),Darwin)
 	killall mr 2> /dev/null || true
 	paplay --volume=25000 /usr/share/sounds/freedesktop/stereo/service-login.oga || true
+endif
 
 $(MRFOLDTRAINER_TARGET): $(TVISION_LIB) $(CORE_CXX_OBJECTS) $(C_OBJECTS) $(MRFOLDTRAINER_OBJECT) | pcre2-check update-deps-check
 	$(TMP_RUN) $(CXX) -o $@ $^ $(LDFLAGS)
@@ -1121,11 +1143,11 @@ $(MR_WORKSPACE_SERVICE_CONTEXT_PROBE_TARGET): $(TVISION_LIB) $(CORE_CXX_OBJECTS)
 
 # C++ compilations
 %.o: %.cpp
-	$(TMP_RUN) $(CXX) $(CXXFLAGS) -c $< -o $@ || { paplay --volume=25000 /usr/share/sounds/ocean/stereo/battery-caution.oga; exit 1; }
+	$(TMP_RUN) $(CXX) $(CXXFLAGS) -c $< -o $@ $(MR_BUILD_FAILURE_SIGNAL)
 
 # C compilation
 %.o: %.c
-	$(TMP_RUN) $(CC) $(CFLAGS) -c $< -o $@ || { paplay --volume=25000 /usr/share/sounds/ocean/stereo/battery-caution.oga; exit 1; }
+	$(TMP_RUN) $(CC) $(CFLAGS) -c $< -o $@ $(MR_BUILD_FAILURE_SIGNAL)
 
 clean:
 	find . -type f -name '*.o' -delete

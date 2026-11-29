@@ -1,3 +1,4 @@
+#include "../../app/utils/MRFileIOUtils.hpp"
 #include "../../app/utils/MRStringUtils.hpp"
 #include "MRSettingsHistory.hpp"
 #include "MRSettingsRuntimeState.hpp"
@@ -66,12 +67,17 @@ std::string appendPathSegment(std::string_view base, const char *segment) {
 }
 
 std::string executableDirectory() {
+#if defined(__APPLE__)
+	const std::string executable = currentExecutablePath();
+	return executable.empty() ? std::string() : directoryPartOf(normalizeDialogPath(executable.c_str()));
+#else
 	char exePath[4096];
 	ssize_t length = ::readlink("/proc/self/exe", exePath, sizeof(exePath) - 1);
 
 	if (length <= 0) return std::string();
 	exePath[length] = '\0';
 	return directoryPartOf(normalizeDialogPath(exePath));
+#endif
 }
 
 std::string builtInShellExecutablePath() {

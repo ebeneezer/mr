@@ -1,4 +1,5 @@
 #include "../../app/utils/MRStringUtils.hpp"
+#include "../../app/utils/MRFileIOUtils.hpp"
 #include "MRSettingsCompilerProfiles.hpp"
 #include "MRSettingsRuntimeState.hpp"
 
@@ -44,7 +45,7 @@ std::vector<std::string> commandLines(const std::string &command) {
 	int waitStatus = 0;
 
 	if (command.empty() || shellPath.empty()) return lines;
-	if (::pipe2(pipeFds, O_CLOEXEC) != 0) return lines;
+	if (createCloseOnExecPipe(pipeFds) != 0) return lines;
 	childPid = ::fork();
 	if (childPid < 0) {
 		::close(pipeFds[0]);

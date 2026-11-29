@@ -5,8 +5,12 @@
 #include <chrono>
 
 #include <pthread.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#else
 #include <sched.h>
 #include <sys/syscall.h>
+#endif
 #include <unistd.h>
 
 namespace mr {
@@ -23,6 +27,12 @@ std::uint64_t telemetryNowMicros() noexcept {
 
 std::vector<int> Coprocessor::detectAllowedCoreIds() noexcept {
 	std::vector<int> coreIds;
+#if defined(__APPLE__)
+	int logicalCpuCount = 0;
+	std::size_t size = sizeof(logicalCpuCount);
+	const long onlineCoreCount = ::sysctlbyname("hw.logicalcpu", &logicalCpuCount, &size, nullptr, 0) == 0 && logicalCpuCount > 0
+	                                 ? logicalCpuCount : sysconf(_SC_NPROCESSORS_ONLN);
+#else
 	cpu_set_t availableSet;
 
 	CPU_ZERO(&availableSet);
@@ -33,6 +43,7 @@ std::vector<int> Coprocessor::detectAllowedCoreIds() noexcept {
 	if (!coreIds.empty()) return coreIds;
 
 	const long onlineCoreCount = sysconf(_SC_NPROCESSORS_ONLN);
+#endif
 	if (onlineCoreCount <= 0) return coreIds;
 	coreIds.reserve(static_cast<std::size_t>(onlineCoreCount));
 	for (int cpu = 0; cpu < onlineCoreCount; ++cpu)
@@ -45,16 +56,25 @@ std::size_t Coprocessor::allowedCoreCount() const noexcept {
 }
 
 int Coprocessor::assignCurrentWorkerCore(std::uint64_t workerOrdinal, int &assignedCore, std::uint64_t &osThreadId) const noexcept {
+#if defined(__APPLE__)
+	osThreadId = 0;
+	pthread_threadid_np(nullptr, &osThreadId);
+#else
 	const long threadId = syscall(SYS_gettid);
 	osThreadId = threadId > 0 ? static_cast<std::uint64_t>(threadId) : 0;
+#endif
 	assignedCore = -1;
 	if (allowedCoreIds.empty()) return ENODEV;
 
 	assignedCore = allowedCoreIds[static_cast<std::size_t>(workerOrdinal % allowedCoreIds.size())];
+#if defined(__APPLE__)
+	return ENOTSUP;
+#else
 	cpu_set_t targetSet;
 	CPU_ZERO(&targetSet);
 	CPU_SET(assignedCore, &targetSet);
 	return pthread_setaffinity_np(pthread_self(), sizeof(targetSet), &targetSet);
+#endif
 }
 
 void Coprocessor::recordWorkerLifecycle(WorkerLifecycleState state, const LaneState &lane, const TaskInfo *task, TaskStatus taskStatus, const TaskTiming *timing, LifecycleReason reason) {
@@ -97,7 +117,11 @@ void Coprocessor::recordWorkerLifecycle(WorkerLifecycleState state, const LaneSt
 	event.sequence = nextLifecycleSequence++;
 	if (state == WorkerLifecycleState::Created) ++createdWorkerCount;
 	if (state == WorkerLifecycleState::Finished) ++finishedWorkerCount;
-	if (state == WorkerLifecycleState::Assigned && event.affinityResult != 0) ++affinityFailureCount;
+	if (state == WorkerLifecycleState::Assigned && event.affinityResult != 0
+#if defined(__APPLE__)
+	    && event.affinityResult != ENOTSUP
+#endif
+	) ++affinityFailureCount;
 	if (state == WorkerLifecycleState::Running) {
 		if (telemetryQueuedTaskCount != 0) --telemetryQueuedTaskCount;
 		++telemetryActiveTaskCount;

@@ -5,6 +5,11 @@
 
 struct MREditSetupSettings;
 
+int createCloseOnExecPipe(int descriptors[2]);
+#if defined(__APPLE__)
+std::string currentExecutablePath();
+#endif
+
 struct MRTextSaveOptions {
 	bool binaryMode = false;
 	bool legacyLineEndings = false;

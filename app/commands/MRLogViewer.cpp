@@ -15,6 +15,7 @@
 #include "../MRHelpTopics.generated.hpp"
 #include "../router/MRCommandRouterSearch.hpp"
 #include "../router/MRCommandRouterSearchCore.hpp"
+#include "../utils/MRFileIOUtils.hpp"
 #include "../../config/settings/MRSettingsRuntime.hpp"
 #include "../../coprocessor/MRCoprocessor.hpp"
 #include "../../ui/widgets/MRColumnListView.hpp"
@@ -83,7 +84,7 @@ std::vector<std::string> collectJournalSyslogIdentifiers() {
 	std::string output;
 	char buffer[4096];
 
-	if (::pipe2(pipeFds, O_CLOEXEC) != 0) return identifiers;
+	if (createCloseOnExecPipe(pipeFds) != 0) return identifiers;
 	pid = ::fork();
 	if (pid == 0) {
 		::close(pipeFds[0]);
@@ -367,7 +368,7 @@ mr::coprocessor::Result runJournalTask(const mr::coprocessor::TaskInfo &info, st
 	result.task = info;
 	result.payload = std::make_shared<mr::coprocessor::ExternalIoFinishedPayload>(sourceId, -1, false, 0, targetBufferId);
 	if (!search.pattern.empty()) compileSearchRegex(buildSearchPatternExpression(search.pattern, search.options.textType), !search.options.caseSensitive, &searchCode, regexError);
-	if (::pipe2(pipeFds, O_CLOEXEC) != 0) {
+	if (createCloseOnExecPipe(pipeFds) != 0) {
 		if (searchCode != nullptr) pcre2_code_free(searchCode);
 		result.status = mr::coprocessor::TaskStatus::Failed;
 		result.error = std::string("pipe failed: ") + std::strerror(errno);
@@ -552,6 +553,10 @@ bool openLiveLogViewer() {
 }
 
 bool openJournalViewer() {
+#if defined(__APPLE__)
+	postLogViewerError("The system journal viewer requires journalctl.");
+	return true;
+#endif
 	std::string appTag;
 	MREditWindow *win;
 	std::string title;

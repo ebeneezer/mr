@@ -3,6 +3,7 @@
 #include "MRVMRuntimeState.hpp"
 #include "MRVMValue.hpp"
 
+#include "../../app/utils/MRFileIOUtils.hpp"
 #include "../../app/utils/MRStringUtils.hpp"
 
 #include <algorithm>
@@ -182,7 +183,7 @@ int mrvmForkProcess(const std::vector<std::string> &arguments, int ownerBufferId
 			return 0;
 		}
 	}
-	if (::pipe2(errorPipe, O_CLOEXEC) != 0) return errno != 0 ? errno : 1;
+	if (createCloseOnExecPipe(errorPipe) != 0) return errno != 0 ? errno : 1;
 	childPid = ::fork();
 	if (childPid < 0) {
 		const int savedErrno = errno != 0 ? errno : 1;
@@ -287,7 +288,7 @@ std::string mrvmCommandFirstLine(const std::string &command) {
 	int waitStatus = 0;
 
 	if (command.empty() || shellPath.empty()) return std::string();
-	if (::pipe2(pipeFds, O_CLOEXEC) != 0) return std::string();
+	if (createCloseOnExecPipe(pipeFds) != 0) return std::string();
 	childPid = ::fork();
 	if (childPid < 0) {
 		::close(pipeFds[0]);
@@ -350,11 +351,15 @@ int mrvmRunShellCommand(const std::string &command, const std::string &shellPath
 }
 
 std::string mrvmDetectExecutablePathFromProc() {
+#if defined(__APPLE__)
+	return currentExecutablePath();
+#else
 	char buffer[PATH_MAX + 1];
 	ssize_t len = ::readlink("/proc/self/exe", buffer, PATH_MAX);
 	if (len <= 0) return std::string();
 	buffer[len] = '\0';
 	return std::string(buffer);
+#endif
 }
 
 std::string mrvmNormalizeDirPath(const std::string &path) {
@@ -501,7 +506,7 @@ MRVMSubshellResult mrvmRunSubshellCapture(const std::string &command, int timeou
 		result.errorLevel = EINVAL;
 		return result;
 	}
-	if (::pipe2(pipeFds, O_CLOEXEC) != 0) {
+	if (createCloseOnExecPipe(pipeFds) != 0) {
 		result.errorLevel = errno != 0 ? errno : 1;
 		return result;
 	}

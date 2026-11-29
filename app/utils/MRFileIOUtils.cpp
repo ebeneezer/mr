@@ -6,13 +6,20 @@
 #include <array>
 #include <cerrno>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <limits.h>
 #include <sstream>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #if defined(__x86_64__) || defined(__i386__)
 #include <immintrin.h>
@@ -269,6 +276,52 @@ void processNormalizedByte(unsigned char byte, MRTextSaveStreamState &state, std
 }
 
 } // namespace
+
+int createCloseOnExecPipe(int descriptors[2]) {
+#if defined(__APPLE__)
+	char directory[] = "/tmp/mr-pipe.XXXXXX";
+	char path[sizeof(directory) + sizeof("/pipe") - 1];
+	if (::mkdtemp(directory) == nullptr) return -1;
+	std::snprintf(path, sizeof(path), "%s/pipe", directory);
+	if (::mkfifo(path, 0600) != 0) {
+		const int error = errno;
+		::rmdir(directory);
+		errno = error;
+		return -1;
+	}
+
+	// Open both ends with close-on-exec set atomically before exposing their descriptors.
+	const int readEnd = ::open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+	const int writeEnd = readEnd < 0 ? -1 : ::open(path, O_WRONLY | O_CLOEXEC);
+	int error = writeEnd < 0 ? errno : 0;
+	if (::unlink(path) != 0 && error == 0) error = errno;
+	if (::rmdir(directory) != 0 && error == 0) error = errno;
+	if (error == 0 && ::fcntl(readEnd, F_SETFL, 0) != 0) error = errno;
+	if (error != 0) {
+		if (readEnd >= 0) ::close(readEnd);
+		if (writeEnd >= 0) ::close(writeEnd);
+		errno = error;
+		return -1;
+	}
+	descriptors[0] = readEnd;
+	descriptors[1] = writeEnd;
+	return 0;
+#else
+	return ::pipe2(descriptors, O_CLOEXEC);
+#endif
+}
+
+#if defined(__APPLE__)
+std::string currentExecutablePath() {
+	std::uint32_t size = 0;
+	_NSGetExecutablePath(nullptr, &size);
+	if (size == 0) return {};
+	std::string path(size, '\0');
+	if (_NSGetExecutablePath(path.data(), &size) != 0) return {};
+	char resolved[PATH_MAX];
+	return ::realpath(path.c_str(), resolved) != nullptr ? std::string(resolved) : std::string();
+}
+#endif
 
 bool readTextFile(const std::string &path, std::string &out) {
 	return readTextFileWithOptionalError(path, out, nullptr);

@@ -16,6 +16,7 @@
 
 #include "../app/MREditorApp.hpp"
 #include "../app/MRHelpTopics.generated.hpp"
+#include "../app/utils/MRFileIOUtils.hpp"
 #include "../config/settings/MRSettingsRuntime.hpp"
 #include "MRFrame.hpp"
 #include "MRMessageLineController.hpp"
@@ -45,6 +46,11 @@ static constexpr std::uint32_t kHelpFileMagic = 0x46484246U;
 }
 
 [[nodiscard]] std::string executableDirectory() {
+#if defined(__APPLE__)
+	const std::string path = currentExecutablePath();
+	const std::size_t separator = path.find_last_of('/');
+	return separator == std::string::npos ? std::string() : path.substr(0, separator);
+#else
 	std::array<char, 4096> path{};
 	const ssize_t length = ::readlink("/proc/self/exe", path.data(), path.size() - 1);
 	std::size_t separator;
@@ -54,6 +60,7 @@ static constexpr std::uint32_t kHelpFileMagic = 0x46484246U;
 	separator = std::string_view(path.data()).find_last_of('/');
 	if (separator == std::string_view::npos) return std::string();
 	return std::string(path.data(), separator);
+#endif
 }
 
 [[nodiscard]] std::string resolveHelpFilePath() {

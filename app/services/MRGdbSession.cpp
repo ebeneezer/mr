@@ -1,6 +1,7 @@
 #include "MRGdbSession.hpp"
 
 #include "MRGdbMi.hpp"
+#include "../utils/MRFileIOUtils.hpp"
 #include "../../mrmac/vm/MRVMRuntimeKv.hpp"
 #include "../../mrmac/vm/MRVMValue.hpp"
 #include "../../mrmac/mrmac.h"
@@ -965,7 +966,7 @@ bool startGdbProcess(GdbProcess &process, const std::string &programPath, const 
 		return false;
 	}
 	process.write("sourcePath", mrvmMakeString(sourcePath));
-	if (::pipe2(inputPipe, O_CLOEXEC) != 0 || ::pipe2(outputPipe, O_CLOEXEC) != 0 || ::pipe2(errorPipe, O_CLOEXEC) != 0) {
+	if (createCloseOnExecPipe(inputPipe) != 0 || createCloseOnExecPipe(outputPipe) != 0 || createCloseOnExecPipe(errorPipe) != 0) {
 		errorMessage = std::string("Unable to create GDB MI pipes: ") + std::strerror(errno);
 		for (int *pipeFds : {inputPipe, outputPipe, errorPipe}) {
 			if (pipeFds[0] >= 0) ::close(pipeFds[0]);
@@ -1377,7 +1378,7 @@ bool MRGdbSession::start(const std::string &programPath, const std::string &sour
 	stop();
 	std::shared_ptr<MRGdbControlChannel> channel = std::make_shared<MRGdbControlChannel>();
 	int wakePipe[2] = {-1, -1};
-	if (::pipe2(wakePipe, O_CLOEXEC) != 0) {
+	if (createCloseOnExecPipe(wakePipe) != 0) {
 		errorMessage = std::string("Unable to create GDB control pipe: ") + std::strerror(errno);
 		return false;
 	}

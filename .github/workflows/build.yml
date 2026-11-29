@@ -1,0 +1,135 @@
+name: Native build
+
+on: [push]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+            architecture: x86_64
+            make: make
+            patch: patch
+          - platform: macos-arm64
+            runner: macos-15
+            architecture: arm64
+            make: gmake
+            patch: gpatch
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes clang cmake pkg-config libpcre2-dev libncurses-dev libgpm-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libarchive-dev libssl-dev pulseaudio-utils
+
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install make gpatch pkgconf pcre2 pango cairo curl libarchive openssl@3
+          printf 'PKG_CONFIG_PATH=%s\n' "$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Create a temporary source snapshot
+        shell: bash
+        env:
+          MR_ARCHITECTURE: ${{ matrix.architecture }}
+        run: |
+          test "$(uname -m)" = "$MR_ARCHITECTURE"
+          source_directory=$(mktemp -d "$RUNNER_TEMP/mr-source.XXXXXX")
+          git archive HEAD | tar -xf - -C "$source_directory"
+          printf 'MR_SOURCE=%s\nMR_BUILD_EPOCH=%s\n' "$source_directory" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
+
+      - name: Build and verify the editor
+        shell: bash
+        env:
+          MR_MAKE: ${{ matrix.make }}
+          MR_PATCH: ${{ matrix.patch }}
+        run: |
+          cd "$MR_SOURCE"
+          "$MR_MAKE" clean all CXX=clang++ PATCH="$MR_PATCH" MR_BUILD_EPOCH="$MR_BUILD_EPOCH"
+          "$MR_MAKE" all CXX=clang++ PATCH="$MR_PATCH" MR_BUILD_EPOCH="$MR_BUILD_EPOCH"
+          for path in app/MRAboutQuotes.generated.hpp app/MRHelp.generated.hpp app/MRHelpTopics.generated.hpp mr.hlp; do
+            test -s "$path"
+          done
+          if [ "$RUNNER_OS" = macOS ]; then
+            test "$(lipo -archs ./mr)" = arm64
+            otool -L ./mr
+          else
+            LC_ALL=C readelf -h ./mr | grep -F 'Advanced Micro Devices X86-64'
+          fi
+          ./mr --version
+          ./mr --help | grep -F "terminal-based programmer's editor"
+          tar -czf "$RUNNER_TEMP/mr-native-build.tar.gz" mr mr.hlp
+
+      - name: Check startup and the installed help path in a terminal
+        shell: bash
+        run: |
+          python3 - "$MR_SOURCE/mr" <<'PY'
+          import fcntl, os, pty, re, select, signal, struct, sys, tempfile, termios, time
+          from pathlib import Path
+
+          executable = sys.argv[1]
+          with tempfile.TemporaryDirectory(prefix='mr-native-smoke-') as directory:
+              config = Path(directory) / 'mr'
+              (config / 'macros').mkdir(parents=True)
+              document = Path(directory) / 'smoke.txt'
+              document.write_text('MR_NATIVE_TERMINAL_SMOKE\n')
+              pid, terminal = pty.fork()
+              if pid == 0:
+                  os.chdir(directory)
+                  os.environ.update(TERM='xterm-256color', XDG_CONFIG_HOME=directory)
+                  fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack('HHHH', 40, 120, 0, 0))
+                  os.execv(executable, [executable, str(document)])
+
+              def expect(fragment):
+                  output = bytearray()
+                  deadline = time.monotonic() + 15
+                  while fragment not in re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output):
+                      remaining = deadline - time.monotonic()
+                      if remaining <= 0 or not select.select([terminal], [], [], remaining)[0]:
+                          raise RuntimeError(f'Missing terminal output: {fragment!r}, last bytes: {output[-1024:]!r}')
+                      data = os.read(terminal, 65536)
+                      if not data:
+                          raise RuntimeError('The editor exited before the expected output.')
+                      output.extend(data)
+
+              try:
+                  expect(b'MR_NATIVE_TERMINAL_SMOKE')
+                  os.write(terminal, b'\x1bOP')
+                  expect(b'MR HELP - TABLE OF CONTENTS')
+                  os.write(terminal, b'\x1b')
+                  time.sleep(0.5)
+                  os.write(terminal, b'\x1bx')
+                  deadline = time.monotonic() + 10
+                  while time.monotonic() < deadline:
+                      exited, status = os.waitpid(pid, os.WNOHANG)
+                      if exited:
+                          pid = 0
+                          assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0
+                          break
+                      time.sleep(0.1)
+                  assert pid == 0, 'The editor did not exit on Alt-X.'
+                  assert (config / 'settings.mrmac').is_file()
+              finally:
+                  if pid:
+                      os.kill(pid, signal.SIGKILL)
+                      os.waitpid(pid, 0)
+                  os.close(terminal)
+          PY
+
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: mr-${{ matrix.platform }}
+          path: ${{ runner.temp }}/mr-native-build.tar.gz
+          if-no-files-found: error

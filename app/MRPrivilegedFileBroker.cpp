@@ -22,6 +22,42 @@
 #include <utility>
 #include <vector>
 
+#if defined(__APPLE__)
+MRPrivilegedFileBrokerStartup mrStartPrivilegedFileBroker(int, char **, int &exitCode, std::string &error) {
+	if (::geteuid() != 0) return MRPrivilegedFileBrokerStartup::RunApplication;
+	exitCode = 1;
+	error = "Running the editor with elevated privileges is unavailable on macOS.";
+	return MRPrivilegedFileBrokerStartup::Failed;
+}
+
+bool mrPrivilegedFileBrokerAvailable() noexcept {
+	return false;
+}
+
+bool mrPrivilegedFileBrokerAllowsPath(std::string_view) noexcept {
+	return false;
+}
+
+int mrPrivilegedFileBrokerOpenReadOnly(std::string_view, std::string &error) {
+	error = "The privileged file broker is unavailable on macOS.";
+	errno = ENOTSUP;
+	return -1;
+}
+
+bool mrPrivilegedFileBrokerBeginSave(std::string_view, bool, int &fileDescriptor, std::string &error) {
+	fileDescriptor = -1;
+	error = "The privileged file broker is unavailable on macOS.";
+	return false;
+}
+
+bool mrPrivilegedFileBrokerCommitSave(std::string &error) {
+	error = "The privileged file broker is unavailable on macOS.";
+	return false;
+}
+
+void mrPrivilegedFileBrokerAbortSave() noexcept {
+}
+#else
 #if defined(__linux__)
 #include <sys/prctl.h>
 #include <sys/xattr.h>
@@ -818,3 +854,4 @@ void mrPrivilegedFileBrokerAbortSave() noexcept {
 	static_cast<void>(brokerCall(BrokerOperation::AbortSave, "", 0, status, error, descriptor));
 	if (descriptor >= 0) ::close(descriptor);
 }
+#endif

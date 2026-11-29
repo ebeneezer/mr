@@ -1836,8 +1836,13 @@ bool handleBuildCurrentFile(mr::coprocessor::BuildDebuggerContinuation debuggerC
 	const bool sourceChangedAfterSave = !sourceStatAvailable || ::stat(sourcePath.c_str(), &sourceAfterHook) != 0 ||
 	                                    sourceBeforeHook.st_dev != sourceAfterHook.st_dev || sourceBeforeHook.st_ino != sourceAfterHook.st_ino ||
 	                                    sourceBeforeHook.st_size != sourceAfterHook.st_size ||
+#if defined(__APPLE__)
+	                                    sourceBeforeHook.st_mtimespec.tv_sec != sourceAfterHook.st_mtimespec.tv_sec || sourceBeforeHook.st_mtimespec.tv_nsec != sourceAfterHook.st_mtimespec.tv_nsec ||
+	                                    sourceBeforeHook.st_ctimespec.tv_sec != sourceAfterHook.st_ctimespec.tv_sec || sourceBeforeHook.st_ctimespec.tv_nsec != sourceAfterHook.st_ctimespec.tv_nsec ||
+#else
 	                                    sourceBeforeHook.st_mtim.tv_sec != sourceAfterHook.st_mtim.tv_sec || sourceBeforeHook.st_mtim.tv_nsec != sourceAfterHook.st_mtim.tv_nsec ||
 	                                    sourceBeforeHook.st_ctim.tv_sec != sourceAfterHook.st_ctim.tv_sec || sourceBeforeHook.st_ctim.tv_nsec != sourceAfterHook.st_ctim.tv_nsec ||
+#endif
 	                                    win->getEditor()->documentVersion() != sourceVersionBeforeHook;
 	outputTitle = buildCompilerOutputTitle(compilerProfile, matchedProfileName, sourcePath);
 

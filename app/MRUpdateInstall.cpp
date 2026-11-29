@@ -14,6 +14,7 @@
 #include "MRCommandRouter.hpp"
 #include "MRCommands.hpp"
 #include "MRVersion.hpp"
+#include "utils/MRFileIOUtils.hpp"
 #include "../config/settings/MRSettingsRuntime.hpp"
 #include "../ui/MRFileEditor/MRFileEditor.hpp"
 #include "../ui/MRFrame.hpp"
@@ -478,7 +479,7 @@ bool applyPackageThroughSudo(const UpdatePackagePayload &package, const std::sha
 		return false;
 	}
 	if (!writeProtocolFile(package, protocolPath, error)) return false;
-	if (::pipe2(passwordPipe, O_CLOEXEC) != 0 || ::pipe2(processOutputPipe, O_CLOEXEC) != 0) {
+	if (createCloseOnExecPipe(passwordPipe) != 0 || createCloseOnExecPipe(processOutputPipe) != 0) {
 		if (passwordPipe[0] >= 0) {
 			::close(passwordPipe[0]);
 			::close(passwordPipe[1]);

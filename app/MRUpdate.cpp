@@ -606,6 +606,11 @@ MRUpdateInternalStartup mrStartInternalUpdateApply(int argc, char **argv, int &e
 	for (int index = 1; argv != nullptr && index < argc; ++index)
 		if (argv[index] != nullptr && std::strcmp(argv[index], mr::update_internal::kInternalApplyOption) == 0) requested = true;
 	if (!requested) return MRUpdateInternalStartup::RunApplication;
+#if defined(__APPLE__)
+	exitCode = 1;
+	error = "In-application updates are unavailable on macOS.";
+	return MRUpdateInternalStartup::Failed;
+#endif
 	if (argc != 3 || argv[2] == nullptr || argv[2][0] != '/') {
 		error = "Internal update mode requires an absolute protocol file path.";
 		exitCode = 2;
@@ -620,6 +625,9 @@ MRUpdateInternalStartup mrStartInternalUpdateApply(int argc, char **argv, int &e
 }
 
 void mrStartAutomaticUpdateCheck() {
+#if defined(__APPLE__)
+	return;
+#endif
 	if (readUpdateInt("busy") != 0) return;
 	storeUpdateInt("available", 0);
 	storeUpdateString("version", "");
@@ -636,7 +644,11 @@ MRSettingsVersionResolution mrResolveSettingsVersionConflict(std::uint64_t requi
 	storeUpdateString("minimumBuild", std::to_string(requiredBuild));
 	storeUpdateInt("startupInstall", 0);
 	storeUpdateInt("startupInstalled", 0);
+#if defined(__APPLE__)
+	storeUpdateString("error", "Update macOS builds manually. Settings can also be reset or startup cancelled.");
+#else
 	mrStartAutomaticUpdateCheck();
+#endif
 	const ushort result = mr::dialogs::execDialog(new SettingsVersionDialog(requiredBuild));
 	storeUpdateString("minimumBuild", "");
 	storeUpdateInt("startupInstall", 0);

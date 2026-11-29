@@ -5,6 +5,7 @@
 #include "../mrmac/vm/MRVMHash.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <string>
@@ -165,7 +166,11 @@ const char *directionName(mr::coprocessor::WorkDirection direction) noexcept {
 }
 
 TColorAttr stateColor(mr::coprocessor::WorkerLifecycleState state, int affinityResult) noexcept {
+#if defined(__APPLE__)
+	if (affinityResult > 0 && affinityResult != ENOTSUP) return 0x74;
+#else
 	if (affinityResult > 0) return 0x74;
+#endif
 	switch (state) {
 		case mr::coprocessor::WorkerLifecycleState::Running:
 			return 0x72;
@@ -198,6 +203,9 @@ std::string durationText(std::uint64_t micros) {
 }
 
 std::string affinityText(int assignedCore, int affinityResult) {
+#if defined(__APPLE__)
+	if (affinityResult == ENOTSUP) return "slot " + std::to_string(assignedCore);
+#endif
 	if (assignedCore < 0) return affinityResult > 0 ? "-!" + std::to_string(affinityResult) : "-";
 	std::string text = std::to_string(assignedCore);
 	if (affinityResult < 0) text += "?";
