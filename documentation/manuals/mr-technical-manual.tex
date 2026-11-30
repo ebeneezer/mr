@@ -1866,6 +1866,47 @@ process, PTY, pending command queue, or instruction pointer.
 The Source pane's inner close control also works after the program stops: it
 ends the debugger presentation and returns to the same source editor. Closing
 the outer Bento window remains a separate editor close operation.
+
+\chapter{The Apple Silicon build}
+\label{ch:technical-apple-silicon}
+
+\section{Conditional breakpoints in the external debugger}
+
+The macOS arm64 and Linux x86-64 builds both launch GDB with its MI3
+interpreter for compiled programs (Chapter~\ref{ch:gdb-debugger}).
+A breakpoint assertion can combine a GDB variable such as
+\texttt{\$\_thread} with a source-language expression that reads a local
+variable. GDB must resolve both in the thread and stack frame that reach
+the breakpoint. Accepting the condition when the breakpoint is created
+does not establish that execution will stop on the intended hit. Testing
+on Darwin did not establish equivalent behavior across the supported
+source languages.
+
+On Apple Silicon, \texttt{MRGdbSession::supportsBreakpointAssertions} is
+false at compile time. The context menu and keyboard dispatch use this
+capability, and the session rejects attempts to set a condition or add a
+breakpoint carrying one. When rebuilding a session, MR skips saved
+breakpoints that carry an assertion. Restoring one as unconditional would
+also stop the program on hits that its condition was meant to exclude.
+Ordinary source breakpoints still use the shared GDB/MI3 path.
+
+\section{Foreground color of the symbolic EOF marker}
+
+The editor writes the Unicode END WITH LEFTWARDS ARROW ABOVE
+(U+1F51A) and its color attribute into the Turbo Vision draw buffer.
+Both the symbolic and text forms of the EOF marker use the window's EOF
+color override when present, followed in priority by the theme's EOF
+color and the normal text color. The terminal receives a foreground and
+a background for the cell.
+
+Apple's Terminal paints the cell background and selects a font for the
+character. With Apple Color Emoji, the dark pixels of the arrow come from
+the glyph itself. Changing the terminal foreground from white to red
+leaves those pixels identical, while changing the background recolors the
+area around the glyph. A monochrome outline of the same code point takes
+the requested foreground. This accounts for the difference between the
+text sample in Color Setup and the marker displayed in the editor.
+
 \chapter{settings.mrmac: canonical bootstrap and executable state}
 \label{ch:settings-bootstrap}
 

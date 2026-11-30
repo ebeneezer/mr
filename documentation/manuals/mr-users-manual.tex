@@ -71,7 +71,7 @@
 \small
 This manual explains the current \mr{} application. Its sequence is inspired
 by the original Multi-Edit User's Guide, but every description has been
-reconsidered for the present Linux terminal editor. Historical names are used
+reconsidered for the present terminal editor. Historical names are used
 only where the modern feature still carries the same working idea.
 \end{minipage}
 \vspace*{1.5cm}
@@ -114,7 +114,9 @@ Manual explains implementation boundaries and performance design.
 \chapter{First Start}
 \index{first start}\index{getting started}
 
-\section{Installing a release and checking prerequisites}
+\section{Installing the Linux release and checking prerequisites}
+
+For the macOS build, see Chapter~\ref{ch:users-apple-silicon}.
 
 Run the release package's \texttt{install.sh} as your ordinary user. It checks
 its payload and runtime dependencies before installing files, and requests
@@ -906,6 +908,28 @@ Live-log settings control search-hit notices, beep or audio behavior, viewer
 line numbers, timestamps, syntax highlighting, and scroll direction. Audio is
 optional; unavailable controls are disabled instead of being silently
 accepted.
+
+\chapter{MR on Apple Silicon}
+\label{ch:users-apple-silicon}
+\index{Apple Silicon}
+
+\section{Breakpoints in compiled programs}
+
+Use \key{F9} or double-click the debugger gutter to set or remove an ordinary
+source breakpoint. On Apple Silicon, \menu{Edit assertion} appears disabled
+in the Source pane's context menu. A keyboard shortcut assigned to it cannot
+open the dialog either. You can stop at a source line, but you cannot attach
+a condition such as a thread number or a test on a local variable.
+\index{breakpoint!assertion on Apple Silicon}
+
+\section{Emoji foreground colors}
+
+In Apple's Terminal, the symbolic end-of-file marker (the arrow labeled
+END) stays black or dark gray even when you select white or red for
+\field{EOF marker} in Color Setup. Changing its background color does change
+the cell behind the arrow. Other emoji drawn with Apple's emoji font also
+keep their own colors when you change the theme foreground.
+\index{EOF marker!color on Apple Silicon}\index{emoji fonts!foreground color}
 
 \chapter{Command-Line Use}
 \index{command line}
@@ -2594,6 +2618,8 @@ resolves compiled source locations, while MRMAC requires a debuggable span.
 \index{breakpoint!gutter double-click}\index{debugger gutter!breakpoints}
 
 A GDB source breakpoint applies to every thread unless it has an assertion.
+The assertion controls described below are available in the Linux build.
+For Apple Silicon, see Chapter~\ref{ch:users-apple-silicon}.
 Right-click a breakpoint line in the Source pane and choose \menu{Edit
 assertion} from the context menu to open \menu{Breakpoint Assert}.
 Enter an expression in the inferior's language and choose
@@ -2633,8 +2659,8 @@ Edit, Outline, References, and Rename, the menu offers:
 \begin{description}
 \item[Toggle breakpoint] Sets or removes the breakpoint at the clicked source
 line, as with F9 or a left-button double-click in the debugger gutter.
-\item[Edit assertion] On an existing breakpoint line, opens the Breakpoint
-Assert dialog.
+\item[Edit assertion] On Linux, opens the Breakpoint Assert dialog for an
+existing breakpoint. On Apple Silicon, this entry is disabled.
 \item[Run here] Continues towards the clicked source location, like F6.
 \item[Watch] Adds the identifier under the mouse directly. If there is no
 identifier, it opens the Watch expression dialog instead.
