@@ -41,7 +41,7 @@ def test(language):
         'C++': ('C', 'cpp', ['clang++', '-std=c++20', '-g', '-O0'], "($_thread != 1) && (static_cast<char>(data->workerid[6]) == '0')"),
         'Rust': ('RUST', 'rs', ['rustc', '-g', '-C', 'opt-level=0'], "($_thread != 1) && (data.workerid[6] == b'0')"),
         'Go': ('GO', 'go', ['go', 'build', '-gcflags=all=-N -l', '-o', 'sample'], "($_thread != 1) && (data.workerid[6] == byte('0'))"),
-        'Pascal': ('PASCAL', 'pas', ['fpc', '-gl', '-gw3', '-O-', '-osample', *([] if mac else ['-k-lpthread','-k-lc','-FL/lib64/ld-linux-x86-64.so.2'])], "($_thread <> 1) and (data.workerid[6] = '0')"),
+        'Pascal': ('PASCAL', 'pas', ['fpc', '-gl', '-gw3', '-O-', '-osample', *([] if mac else ['-k-lpthread', '-k-lc'])], "($_thread <> 1) and (data.workerid[6] = '0')"),
         'FreeBASIC': ('BASIC', 'bas', ['fbc', '-g', '-exx', '-O', '0', '-p', os.getcwd(), '-x', 'sample'], '(($_thread <> 1) AndAlso (sampleRow.workerid(6) = Asc("0")))'),
     }[language]
     code = fixtures[key]
@@ -52,6 +52,9 @@ def test(language):
     if key in ('C', 'RUST'):
         link = ['-L', '.', '-l', 'trial', '-o', 'sample']
     run([*flags, str(source), *link])
+    if not mac and language == 'Pascal':
+        # FPC 3.2.2 can emit /lib/ld64.so.1 when linking the pthread driver.
+        run(['patchelf', '--set-interpreter', '/lib64/ld-linux-x86-64.so.2', 'sample'])
     run(['file', 'sample'])
     if mac:
         if subprocess.check_output(['lipo','-archs','sample'], text=True).strip() != 'arm64':

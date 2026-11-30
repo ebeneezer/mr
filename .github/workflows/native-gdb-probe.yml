@@ -28,7 +28,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get -qq update
-          sudo apt-get -y install gdb fp-compiler libncurses-dev libgpm-dev libffi-dev libpcre2-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libarchive-dev libssl-dev pulseaudio-utils
+          sudo apt-get -y install gdb fp-compiler patchelf libncurses-dev libgpm-dev libffi-dev libpcre2-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libarchive-dev libssl-dev pulseaudio-utils
           gdb --version
           rustc --version
           go version
