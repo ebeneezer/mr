@@ -90,16 +90,20 @@ func main() { C.beginTrial() }
 PASCAL = """
 program sample;
 {$mode objfpc}
+{$link driver.o}
 type TRow = record workerid: array[0..6] of Char end;
 type TMarker = procedure(value: LongInt); cdecl;
-procedure run_trial(call: TMarker); cdecl; external 'trial';
-procedure observe(value: LongInt); cdecl; external 'trial';
+procedure run_trial(call: TMarker); cdecl; external;
+procedure observe(value: LongInt); cdecl; external;
 procedure marker(value: LongInt); cdecl;
 var data: TRow;
 begin
   data.workerid[6] := Chr(value);
   observe(Ord(data.workerid[6])); { PROBE }
-  if (data.workerid[6] = '0') <> (value = 48) then Halt(1);
+  if (data.workerid[6] = '0') <> (value = 48) then begin
+    WriteLn('DATA CHANGED: input=', value, ' observed=', Ord(data.workerid[6]));
+    Halt(1);
+  end;
 end;
 begin run_trial(@marker); end.
 """
@@ -187,7 +191,7 @@ def debug(source, line, expression, use_caller=False):
                     if msg['command'] == 'initialize':
                         send('launch', program=str(Path('sample').resolve()), cwd=os.getcwd(),
                              preRunCommands=['command script import ' + str(module),
-                                             ('breakpoint set --name observe --shlib libtrial.dylib' if use_caller else
+                                             ('breakpoint set --name observe' if use_caller else
                                               f'breakpoint set --file {source.name} --line {line}'),
                                              'breakpoint command add -F trialcallback.on_hit 1'])
                     elif msg['command'] == 'disconnect':
@@ -244,6 +248,8 @@ def trial(language):
     Path('driver.c').write_text(DRIVER)
     library = str(Path('libtrial.dylib').resolve())
     run(['clang', '-mmacosx-version-min=11.0', '-dynamiclib', '-install_name', library, '-o', library, 'driver.c'])
+    if language == 'Pascal':
+        run(['clang', '-mmacosx-version-min=11.0', '-c', 'driver.c', '-o', 'driver.o'])
     source = Path(src)
     source.write_text(code)
     line = next(n for n, text in enumerate(code.splitlines(), 1) if 'PROBE' in text)
