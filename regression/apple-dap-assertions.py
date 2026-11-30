@@ -159,6 +159,7 @@ def read_message(stream):
 
 def debug(source, line, expression, use_caller=False):
     trace = Path('caller.jsonl' if use_caller else 'hits.jsonl').resolve()
+    trace.unlink(missing_ok=True)
     module = Path('trialcallback.py').resolve()
     module.write_text(f'EXPR={expression!r}\nTRACE={str(trace)!r}\nUSE_CALLER={use_caller!r}\n' + CALLBACK)
     env = {k: v for k, v in os.environ.items() if k not in ('PYTHONHOME', 'PYTHONPATH')}
@@ -254,8 +255,17 @@ def trial(language):
     try:
         debug(source, line, expr)
     except ValueError:
-        print('Diagnostic: evaluate the same predicate in the caller of observe.', flush=True)
-        debug(source, line, expr, use_caller=True)
+        if language in ('Go', 'FreeBASIC'):
+            print('Diagnostic: rebuild with accessible DWARF, retaining the original test verdict.', flush=True)
+            if language == 'Go':
+                run([*command[:2], '-ldflags=-compressdwarf=false', *command[2:]])
+            else:
+                run([command[0], '-C', '-R', *command[1:]])
+                run(['xcrun', 'dsymutil', 'sample'])
+            debug(source, line, expr)
+        else:
+            print('Diagnostic: evaluate the same predicate in the caller of observe.', flush=True)
+            debug(source, line, expr, use_caller=True)
         raise
 
 

@@ -9,13 +9,13 @@ permissions:
   contents: read
 jobs:
   probe:
-    name: Mixed assertion / ${{ matrix.language }}
-    runs-on: macos-15
-    timeout-minutes: 12
+    name: Mixed assertions / ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
-        language: [C, C++, Rust, Go, Pascal, FreeBASIC]
+        runner: [macos-15, macos-26]
     steps:
       - uses: actions/checkout@v6.1.0
         with:
@@ -28,24 +28,35 @@ jobs:
           xcrun --find lldb-dap
           xcrun lldb --version
       - name: Install Free Pascal
-        if: matrix.language == 'Pascal'
         run: brew install fpc && fpc -iV
       - name: Install native FreeBASIC-NG
-        if: matrix.language == 'FreeBASIC'
+        if: ${{ !cancelled() }}
         working-directory: ${{ runner.temp }}
         run: |
           curl -fsSL --retry 3 https://github.com/metaneutrons/freebasic-ng/releases/download/v1.26.0/freebasic-ng-1.26.0-darwin-aarch64.tar.xz -o fbc.tar.xz
           echo '55e3316f99eb7e788cc39288114184d390c928a74e9d44b154054b6f23491147  fbc.tar.xz' | shasum -a 256 -c -
           tar xf fbc.tar.xz
           echo "$RUNNER_TEMP/freebasic-ng-1.26.0-darwin-aarch64/bin" >> "$GITHUB_PATH"
-      - name: Exercise the mixed condition
-        env:
-          LANGUAGE_UNDER_TEST: ${{ matrix.language }}
+      - name: Exercise the mixed conditions
+        if: ${{ !cancelled() }}
+        shell: bash
         run: |
-          case "$LANGUAGE_UNDER_TEST" in
-            C|C++) clang --version ;;
-            Rust) rustc --version ;;
-            Go) go version ;;
-            FreeBASIC) fbc -version ;;
-          esac
-          python3 -u regression/apple-dap-assertions.py "$LANGUAGE_UNDER_TEST"
+          failed=0
+          for language in C C++ Rust Go Pascal FreeBASIC; do
+            echo "::group::$language"
+            case "$language" in
+              C|C++) clang --version ;;
+              Rust) rustc --version ;;
+              Go) go version ;;
+              Pascal) fpc -iV || true ;;
+              FreeBASIC) fbc -version || true ;;
+            esac
+            if python3 -u regression/apple-dap-assertions.py "$language"; then
+              echo "- $language passed." >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "- $language failed. See the compiler and debugger transcript." >> "$GITHUB_STEP_SUMMARY"
+              failed=1
+            fi
+            echo "::endgroup::"
+          done
+          exit "$failed"
