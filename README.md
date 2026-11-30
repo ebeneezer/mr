@@ -31,6 +31,23 @@ The reference for MR's macro language, covering syntax, data types, commands, fu
 
 An explanation of MR's architecture and engineering decisions, including large-file editing, document storage, the coprocessor, the MRMAC compiler and virtual machine, and TVision integration.
 
+## License
+
+MR's original source code, including its build and installation scripts and
+original MRMAC macros, is licensed under the GNU General Public License,
+version 3 or, at your option, any later version (`GPL-3.0-or-later`).
+See [LICENSE](LICENSE).
+
+Third-party material retains its own copyright and license terms. The original
+Multi-Edit files in `documentation/ME/` and the two original Multi-Edit manuals
+in `documentation/` are outside the scope of MR's license.
+See [Turbo Vision's copyright notices](tvision/COPYRIGHT) for the bundled library.
+
+Binary releases must include the license and applicable third-party notices
+and provide equivalent access to the corresponding source for each binary,
+including the scripts and patches needed to build and install it. Check the
+redistribution terms of legacy material before including it in a source archive.
+
 ## Look at the size of that thing!
 
 - American Cybernetics (the makers of Multi-Edit) went out of business in 2020, having stopped development of the TUI version of Multi-Edit years earlier.
