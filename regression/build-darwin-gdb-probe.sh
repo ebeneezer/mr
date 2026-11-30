@@ -26,6 +26,10 @@ PY
 mkdir -p gdb-build
 cd gdb-build
 export PATH="$(brew --prefix make)/libexec/gnubin:$(brew --prefix texinfo)/bin:$PATH"
+# Some Apple linkers accept a weak reference even when libc has no pipe2.
+if ! python3 -c 'import ctypes; ctypes.CDLL(None).pipe2' 2>/dev/null; then
+    export ac_cv_func_pipe2=no
+fi
 "$src/configure" --prefix="$RUNNER_TEMP/probe-gdb" --disable-werror --disable-binutils --disable-gas --disable-ld --disable-gprof --disable-sim --disable-gprofng --without-python --without-guile --without-debuginfod --disable-nls --with-gmp="$(brew --prefix gmp)" --with-mpfr="$(brew --prefix mpfr)" CFLAGS='-O1 -g0' CXXFLAGS='-O1 -g0'
 if ! gmake -j"$(sysctl -n hw.logicalcpu)" MAKEINFO=true all-gdb > build.log 2>&1; then
     grep -m5 'error:' build.log || tail -30 build.log

@@ -15,9 +15,10 @@ driver = fixtures['DRIVER'].replace('#include <stdlib.h>', '''#include <stdlib.h
 static void record(const char *path, int n) {
     FILE *file = fopen(path, "a");
     if (!file || fprintf(file, "%d\\n", n) < 0 || fclose(file)) abort();
-}''').replace('trial->call(', 'record("calls", VALUE); trial->call(')
-for n in (48, 49):
-    driver = driver.replace(f'record("calls", VALUE); trial->call({n})', f'record("calls", {n}); trial->call({n})')
+}''')
+for value in (48, 49):
+    call = f'trial->call({value});'
+    driver = driver.replace(call, f'record("calls", {value}); ' + call)
 driver = driver.replace('    call(48);', '    record("calls", 48); call(48);')
 driver = driver.replace('if (value != 48', 'record("observed", value); if (value != 48')
 expected = ['48', '49', '48', '48']
@@ -70,6 +71,8 @@ def test(language):
                 raise ValueError('Unexpected call or observed value sequence')
             print('PASS', language, case, flush=True)
         except (OSError, ValueError, subprocess.SubprocessError) as e:
+            for name in ('calls', 'observed'):
+                print(name, Path(name).read_text().splitlines() if Path(name).exists() else [], flush=True)
             print('FAIL', language, case, str(e), flush=True)
             if case == 'direct':
                 raise
