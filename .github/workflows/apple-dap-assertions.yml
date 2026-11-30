@@ -1,0 +1,51 @@
+name: Apple debugger assertion probe
+on:
+  push:
+    branches: [apple-silicon]
+    paths:
+      - '.github/workflows/apple-dap-assertions.yml'
+      - 'regression/apple-dap-assertions.py'
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: Mixed assertion / ${{ matrix.language }}
+    runs-on: macos-15
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [C, C++, Rust, Go, Pascal, FreeBASIC]
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Report Apple toolchain
+        run: |
+          uname -sm
+          sw_vers
+          xcodebuild -version
+          xcrun --find lldb-dap
+          xcrun lldb --version
+      - name: Install Free Pascal
+        if: matrix.language == 'Pascal'
+        run: brew install fpc && fpc -iV
+      - name: Install native FreeBASIC-NG
+        if: matrix.language == 'FreeBASIC'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/metaneutrons/freebasic-ng/releases/download/v1.26.0/freebasic-ng-1.26.0-darwin-aarch64.tar.xz -o fbc.tar.xz
+          echo '55e3316f99eb7e788cc39288114184d390c928a74e9d44b154054b6f23491147  fbc.tar.xz' | shasum -a 256 -c -
+          tar xf fbc.tar.xz
+          echo "$RUNNER_TEMP/freebasic-ng-1.26.0-darwin-aarch64/bin" >> "$GITHUB_PATH"
+      - name: Exercise the mixed condition
+        env:
+          LANGUAGE_UNDER_TEST: ${{ matrix.language }}
+        run: |
+          case "$LANGUAGE_UNDER_TEST" in
+            C|C++) clang --version ;;
+            Rust) rustc --version ;;
+            Go) go version ;;
+            FreeBASIC) fbc -version ;;
+          esac
+          python3 -u regression/apple-dap-assertions.py "$LANGUAGE_UNDER_TEST"
