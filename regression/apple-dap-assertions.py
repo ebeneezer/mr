@@ -250,7 +250,9 @@ def trial(language):
     print('Predicate: thread index != 1 AND', expr, 'at', src, line, flush=True)
     run(command)
     run(['file', 'sample'])
-    run(['lipo', '-verify_arch', 'arm64', 'sample'])
+    arch = subprocess.check_output(['lipo', '-archs', 'sample'], text=True).strip()
+    if arch != 'arm64':
+        raise ValueError('Unexpected executable architecture: ' + arch)
     run(['./sample'])
     try:
         debug(source, line, expr)

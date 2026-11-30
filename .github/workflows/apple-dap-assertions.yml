@@ -27,8 +27,8 @@ jobs:
           xcodebuild -version
           xcrun --find lldb-dap
           xcrun lldb --version
-      - name: Install Free Pascal
-        run: brew install fpc && fpc -iV
+      - name: Install Go and Free Pascal
+        run: brew install go fpc
       - name: Install native FreeBASIC-NG
         if: ${{ !cancelled() }}
         working-directory: ${{ runner.temp }}
@@ -46,8 +46,8 @@ jobs:
             echo "::group::$language"
             case "$language" in
               C|C++) clang --version ;;
-              Rust) rustc --version ;;
-              Go) go version ;;
+              Rust) rustc --version || true ;;
+              Go) go version || true ;;
               Pascal) fpc -iV || true ;;
               FreeBASIC) fbc -version || true ;;
             esac
