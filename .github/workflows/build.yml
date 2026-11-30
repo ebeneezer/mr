@@ -34,13 +34,34 @@ jobs:
         timeout-minutes: 5
         run: |
           sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 update --error-on=any
-          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 install --yes clang cmake pkg-config libpcre2-dev libncurses-dev libgpm-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libarchive-dev libssl-dev pulseaudio-utils
+          sudo apt-get -o Acquire::Retries=2 -o Acquire::http::Timeout=25 install --yes clang cmake ccache pkg-config libpcre2-dev libncurses-dev libgpm-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libarchive-dev libssl-dev pulseaudio-utils
 
       - name: Install macOS dependencies
         if: runner.os == 'macOS'
         run: |
-          brew install make gpatch pkgconf pcre2 pango cairo curl libarchive openssl@3
+          brew install make gpatch ccache pkgconf pcre2 pango cairo curl libarchive openssl@3
           printf 'PKG_CONFIG_PATH=%s\n' "$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
+
+      - name: Identify the compiler cache
+        id: compiler-cache
+        shell: bash
+        run: |
+          toolchain=$({
+            clang --version
+            clang++ --version
+            ccache --version
+            if [ "$RUNNER_OS" = macOS ]; then
+              xcrun --sdk macosx --show-sdk-version
+            fi
+          } | shasum -a 256 | cut -d ' ' -f 1)
+          printf 'toolchain=%s\n' "$toolchain" >> "$GITHUB_OUTPUT"
+          printf 'CCACHE_DIR=%s\nCCACHE_MAXSIZE=256M\n' "$RUNNER_TEMP/mr-ccache" >> "$GITHUB_ENV"
+
+      - uses: actions/cache@v6.1.0
+        with:
+          path: ${{ runner.temp }}/mr-ccache
+          key: mr-ccache-v1-${{ matrix.platform }}-${{ steps.compiler-cache.outputs.toolchain }}-${{ github.sha }}
+          restore-keys: mr-ccache-v1-${{ matrix.platform }}-${{ steps.compiler-cache.outputs.toolchain }}-
 
       - name: Create a temporary source snapshot
         shell: bash
@@ -48,7 +69,9 @@ jobs:
           MR_ARCHITECTURE: ${{ matrix.architecture }}
         run: |
           test "$(uname -m)" = "$MR_ARCHITECTURE"
-          source_directory=$(mktemp -d "$RUNNER_TEMP/mr-source.XXXXXX")
+          # A stable temporary path lets ccache reuse TVision objects that contain debug paths.
+          source_directory="$RUNNER_TEMP/mr-source"
+          mkdir "$source_directory"
           git archive HEAD | tar -xf - -C "$source_directory"
           printf 'MR_SOURCE=%s\nMR_BUILD_EPOCH=%s\n' "$source_directory" "$(git show -s --format=%ct HEAD)" >> "$GITHUB_ENV"
 
@@ -59,8 +82,10 @@ jobs:
           MR_PATCH: ${{ matrix.patch }}
         run: |
           cd "$MR_SOURCE"
-          "$MR_MAKE" clean all CXX=clang++ PATCH="$MR_PATCH" MR_BUILD_EPOCH="$MR_BUILD_EPOCH"
-          "$MR_MAKE" all CXX=clang++ PATCH="$MR_PATCH" MR_BUILD_EPOCH="$MR_BUILD_EPOCH"
+          ccache --zero-stats
+          "$MR_MAKE" clean all CXX=clang++ PATCH="$MR_PATCH" MR_BUILD_EPOCH="$MR_BUILD_EPOCH" USE_CCACHE=1
+          "$MR_MAKE" all CXX=clang++ PATCH="$MR_PATCH" MR_BUILD_EPOCH="$MR_BUILD_EPOCH" USE_CCACHE=1
+          ccache --show-stats
           for path in app/MRAboutQuotes.generated.hpp app/MRHelp.generated.hpp app/MRHelpTopics.generated.hpp mr.hlp; do
             test -s "$path"
           done
