@@ -366,8 +366,8 @@ void MRFileEditor::drawEofMarkerGlyph(TDrawBuffer &b, int hScroll, int width, in
 	TColorAttr configuredMarkerColor;
 
 	if (width <= 0 || hScroll != 0) return;
-	if (!drawEmoji && mCustomWindowEofMarkerColorOverrideValid) markerColor = mCustomWindowEofMarkerColorOverride;
-	else if (!drawEmoji && configuredColorSlotOverride(kMrPaletteEofMarker, configuredMarkerColor))
+	if (mCustomWindowEofMarkerColorOverrideValid) markerColor = mCustomWindowEofMarkerColorOverride;
+	else if (configuredColorSlotOverride(kMrPaletteEofMarker, configuredMarkerColor))
 		markerColor = configuredMarkerColor;
 	markerWidth = std::max(1, strwidth(marker));
 	markerWidth = std::min(markerWidth, width);
