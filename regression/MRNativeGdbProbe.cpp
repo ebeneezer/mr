@@ -13,6 +13,7 @@ int main(int argc, char **argv) {
     auto &workers = mr::coprocessor::globalCoprocessor();
     MRGdbSession session;
     bool started = false, finished = false, breakpoint = false, confirmed = false;
+    MRGdbEvent selected;
     std::vector<MRGdbEvent> stops;
     workers.setResultHandler([&](const mr::coprocessor::Result &result) {
         auto *payload = dynamic_cast<const mr::coprocessor::GdbEventPayload *>(result.payload.get());
@@ -21,6 +22,7 @@ int main(int argc, char **argv) {
         switch (event.kind) {
         case MRGdbEventKind::Started: started = true; break;
         case MRGdbEventKind::Finished: finished = true; break;
+        case MRGdbEventKind::Threads: selected = event; break;
         case MRGdbEventKind::Stopped: stops.push_back(event); break;
         case MRGdbEventKind::Breakpoints:
             for (const auto &bp : event.breakpoints) {
@@ -46,6 +48,9 @@ int main(int argc, char **argv) {
     };
     auto send = [&](MRGdbCommandKind kind) {
         MRGdbCommand command(kind);
+        command.threadId = selected.threadId;
+        command.stopGeneration = selected.stopGeneration;
+        command.contextGeneration = selected.contextGeneration;
         command.file = source;
         command.line = line;
         if (kind == MRGdbCommandKind::SetBreakpointAssert) command.text = condition;
@@ -67,13 +72,17 @@ int main(int argc, char **argv) {
         bool stepped = false;
         for (std::size_t i = 0; i < 9; ++i) {
             waitFor([&] { return stops.size() > i; }, "execution did not stop");
-            const auto &stop = stops[i];
+            const MRGdbEvent stop = stops[i];
             if (stop.text == "exited-normally") {
                 const std::vector<int> expected = condition.empty() ? std::vector<int>{1, 2, 3, 4} : std::vector<int>{3};
                 if (hits != expected || (!condition.empty() && !stepped))
                     throw std::runtime_error("wrong hit sequence or missing source step");
                 status = 0;
                 break;
+            }
+            if (stop.text == "breakpoint-hit" || stop.text == "end-stepping-range") {
+                waitFor([&] { return selected.stopGeneration == stop.stopGeneration && !selected.threadId.empty(); },
+                        "MR did not publish the stopped thread context");
             }
             if (stop.text == "end-stepping-range" && !condition.empty() && !stepped &&
                 stop.file == source && stop.line != line && stop.line > 0) {

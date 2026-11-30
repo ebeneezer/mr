@@ -67,9 +67,10 @@ jobs:
           echo '2fae2c66b435240d4de11bb534843baa188574508a8a5bdaa5020bf729bf0a3e  fbc.tar.xz' | sha256sum -c -
           tar xf fbc.tar.xz
           cd FreeBASIC-1.10.1-source-bootstrap
-          make -j"$(nproc)" bootstrap-minimal ENABLE_STANDALONE=1 > "$RUNNER_TEMP/fbc.log" 2>&1 || { tail -30 "$RUNNER_TEMP/fbc.log"; exit 1; }
-          ./fbc -version
-          echo "$PWD" >> "$GITHUB_PATH"
+          make -j"$(nproc)" bootstrap-minimal > "$RUNNER_TEMP/fbc.log" 2>&1 || { tail -30 "$RUNNER_TEMP/fbc.log"; exit 1; }
+          bin/fbc -version
+          test -f lib/freebasic/linux-x86_64/fbextra.x
+          echo "$PWD/bin" >> "$GITHUB_PATH"
       - name: Prepare additional native Mac compilers
         if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}
