@@ -1426,6 +1426,9 @@ bool MRGdbSession::start(const std::string &programPath, const std::string &sour
 
 bool MRGdbSession::send(MRGdbCommand command) {
 	if (sourceId == 0 || controlChannel == nullptr) return false;
+	if (!supportsBreakpointAssertions &&
+	    (command.kind == MRGdbCommandKind::SetBreakpointAssert ||
+	     (command.kind == MRGdbCommandKind::AddBreakpoint && command.text.find_first_not_of(" \t\r\n") != std::string::npos))) return false;
 	{
 		std::lock_guard<std::mutex> lock(controlChannel->mutex);
 		controlChannel->commands.push_back(std::move(command));

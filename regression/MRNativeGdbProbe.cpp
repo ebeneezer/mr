@@ -63,19 +63,30 @@ int main(int argc, char **argv) {
         waitFor([&] { return started; }, "session start");
         send(MRGdbCommandKind::ToggleBreakpoint);
         waitFor([&] { return breakpoint; }, "source breakpoint unresolved");
+        if (!MRGdbSession::supportsBreakpointAssertions) {
+            MRGdbCommand assertion(MRGdbCommandKind::SetBreakpointAssert);
+            assertion.file = source;
+            assertion.line = line;
+            assertion.text = "1 == 0";
+            if (session.send(assertion)) throw std::runtime_error("accepted disabled assertion");
+            assertion.kind = MRGdbCommandKind::AddBreakpoint;
+            if (session.send(assertion)) throw std::runtime_error("restored disabled assertion");
+            std::cout << "PASS disabled breakpoint assertion commands\n";
+        }
         if (!condition.empty()) {
             send(MRGdbCommandKind::SetBreakpointAssert);
             waitFor([&] { return confirmed; }, "condition unconfirmed");
         }
         send(MRGdbCommandKind::ContinueExecution);
         std::vector<int> hits;
+        const bool expectStep = !condition.empty() || !MRGdbSession::supportsBreakpointAssertions;
         bool stepped = false;
         for (std::size_t i = 0; i < 9; ++i) {
             waitFor([&] { return stops.size() > i; }, "execution did not stop");
             const MRGdbEvent stop = stops[i];
             if (stop.text == "exited-normally") {
                 const std::vector<int> expected = condition.empty() ? std::vector<int>{1, 2, 3, 4} : std::vector<int>{3};
-                if (hits != expected || (!condition.empty() && !stepped))
+                if (hits != expected || (expectStep && !stepped))
                     throw std::runtime_error("wrong hit sequence or missing source step");
                 status = 0;
                 break;
@@ -84,7 +95,7 @@ int main(int argc, char **argv) {
                 waitFor([&] { return selected.stopGeneration == stop.stopGeneration && !selected.threadId.empty(); },
                         "MR did not publish the stopped thread context");
             }
-            if (stop.text == "end-stepping-range" && !condition.empty() && !stepped &&
+            if (stop.text == "end-stepping-range" && expectStep && !stepped &&
                 stop.file == source && stop.line != line && stop.line > 0) {
                 stepped = true;
                 std::cout << "STEP " << stop.file << ':' << stop.line << '\n';
@@ -96,7 +107,7 @@ int main(int argc, char **argv) {
                 std::cout << "HIT call=" << ordinal << " input=" << last << '\n';
                 if (!condition.empty() && (ordinal != 3 || last != 48))
                     throw std::runtime_error("wrong thread or value at conditional stop");
-                if (!condition.empty() && !stepped) {
+                if (expectStep && !stepped && ordinal == 3) {
                     send(MRGdbCommandKind::StepOver);
                     continue;
                 }

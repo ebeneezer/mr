@@ -25,7 +25,8 @@ class MRColumnListView : public TListBox {
 		OutlineLevel6,
 		OutlineLevel7,
 		OutlineLevel8,
-		OutlineLevel9
+		OutlineLevel9,
+		Disabled
 	};
 
 	MRColumnListView(const TRect &bounds, TScrollBar *scrollBar, TView *relay = nullptr, ushort selectionCommand = 0, ushort activationCommand = 0, bool dropListColors = false) noexcept;

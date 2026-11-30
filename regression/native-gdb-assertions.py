@@ -62,7 +62,7 @@ def test(language):
         # Only the locally compiled fixture opts in to being debugged.
         Path('target.plist').write_text('<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>')
         run(['codesign','--force','--sign','-','--entitlements','target.plist','sample'])
-    for case in ('direct', 'control', 'mixed'):
+    for case in (('direct', 'control') if mac else ('direct', 'control', 'mixed')):
         for name in ('calls', 'observed'):
             Path(name).unlink(missing_ok=True)
         command = ['./sample'] if case == 'direct' else [probe, str(Path('sample').resolve()), str(source), str(line), condition if case == 'mixed' else '']

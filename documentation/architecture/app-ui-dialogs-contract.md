@@ -115,7 +115,11 @@ breakpoint machinery, without a stop/resume cycle in MR.
 
 Right-clicking source text or the debugger gutter opens the source context
 menu. An existing breakpoint line adds Edit assertion, which opens the
-existing text input dialog. Empty input removes the condition; cancellation
+existing text input dialog. On Apple Silicon the external debugger shows this
+entry disabled. Mouse, keyboard and direct commands cannot edit assertions.
+Session restoration skips conditional definitions and retains their text.
+The MRMac VM debugger has independent breakpoint semantics.
+Empty input removes the condition; cancellation
 preserves it. Double-clicking the debugger gutter toggles the breakpoint.
 Only successful GDB mutations update definitions in the central K/V. Removing
 a breakpoint also removes its assertion; setting it again starts without an

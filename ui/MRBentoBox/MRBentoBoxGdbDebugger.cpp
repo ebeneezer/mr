@@ -66,18 +66,21 @@ std::vector<int> readGdbBreakpointLines(const std::string &sourcePath, std::vect
 	if (assertedLines != nullptr) assertedLines->clear();
 
 	if (!findGdbBreakpointLinesRoot(runtimeKv, sourcePath, lines)) return result;
-	const bool hasAssertions = assertedLines != nullptr && runtimeKv.findChild(gdbBreakpointSourcesRoot(runtimeKv), normalizeConfiguredPathInput(sourcePath), source) &&
+	const bool hasAssertions = (assertedLines != nullptr || !MRGdbSession::supportsBreakpointAssertions) && runtimeKv.findChild(gdbBreakpointSourcesRoot(runtimeKv), normalizeConfiguredPathInput(sourcePath), source) &&
 	                           runtimeKv.findChild(source, "asserts", assertions);
 	for (const std::string &key : runtimeKv.globalStore().keys(lines.hashHandle)) {
 		char *end = nullptr;
 		const long line = std::strtol(key.c_str(), &end, 10);
 
 		if (end != key.c_str() && *end == '\0' && line > 0) {
-			result.push_back(static_cast<int>(line));
 			if (hasAssertions && runtimeKv.globalStore().contains(assertions.hashHandle, key)) {
 				const VirtualMachine::Value assertion = runtimeKv.globalStore().read(assertions.hashHandle, key);
-				if (assertion.type == TYPE_STR && !assertion.s.empty()) assertedLines->push_back(static_cast<int>(line));
+				if (assertion.type == TYPE_STR && !assertion.s.empty()) {
+					if (!MRGdbSession::supportsBreakpointAssertions) continue;
+					assertedLines->push_back(static_cast<int>(line));
+				}
 			}
+			result.push_back(static_cast<int>(line));
 		}
 	}
 	std::sort(result.begin(), result.end());
@@ -97,7 +100,9 @@ std::string readGdbBreakpointAssert(const std::string &sourcePath, int line, boo
 	}
 	if (!kv.findChild(sources, normalizeConfiguredPathInput(sourcePath), source) || !kv.findChild(source, "asserts", assertions)) return std::string();
 	if (!kv.globalStore().contains(assertions.hashHandle, std::to_string(line))) return std::string();
-	return kv.globalStore().read(assertions.hashHandle, std::to_string(line)).s;
+	const std::string assertion = kv.globalStore().read(assertions.hashHandle, std::to_string(line)).s;
+	if (!MRGdbSession::supportsBreakpointAssertions && hasBreakpoint != nullptr && !assertion.empty()) *hasBreakpoint = false;
+	return assertion;
 }
 
 bool findGdbSessionRoot(MRVMRuntimeKv &runtimeKv, int bufferId, VirtualMachine::Value &session) {
@@ -225,7 +230,7 @@ bool MRBentoBox::startGdbDebugger(const std::string &programPath, const std::str
 
 		command.file = normalizeConfiguredPathInput(sourcePath);
 		command.line = line;
-		command.text = readGdbBreakpointAssert(sourcePath, line);
+		if (MRGdbSession::supportsBreakpointAssertions) command.text = readGdbBreakpointAssert(sourcePath, line);
 		static_cast<void>(gdbSession->send(std::move(command)));
 	}
 	resizeGdbTerminal(terminalWindow->size.x, terminalWindow->size.y);
@@ -421,6 +426,7 @@ bool MRBentoBox::clearGdbProgramTerminal() {
 }
 
 bool MRBentoBox::editGdbBreakpointAssert(std::size_t sourceOffset) {
+	if (!MRGdbSession::supportsBreakpointAssertions) return false;
 	MRFileEditor *editor = getEditor();
 	if (!gdbDebuggerActive() || editor == nullptr) return false;
 	const int line = static_cast<int>(editor->bufferModel().lineIndex(sourceOffset)) + 1;
@@ -476,6 +482,7 @@ bool MRBentoBox::executeGdbSourceContextCommand(ushort command, std::size_t sour
 	MRFileEditor *editor = getEditor();
 
 	if (!gdbDebuggerActive() || editor == nullptr) return false;
+	if (!MRGdbSession::supportsBreakpointAssertions && command == cmMrDebuggerEditBreakpointAssert) return false;
 	editor->setCursorOffset(std::min(sourceOffset, editor->bufferLength()));
 	switch (command) {
 		case cmMrDebuggerEditBreakpointAssert:

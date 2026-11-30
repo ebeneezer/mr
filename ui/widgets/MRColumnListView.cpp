@@ -2,6 +2,7 @@
 #define Uses_TDialog
 #define Uses_TDrawBuffer
 #define Uses_TListBox
+#define Uses_TProgram
 #define Uses_TObject
 #define Uses_TRect
 #define Uses_TScrollBar
@@ -11,6 +12,7 @@
 #include "MRColumnListView.hpp"
 
 #include "../../config/settings/MRSettingsRuntime.hpp"
+#include "../../config/settings/MRSettingsPaletteSlots.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -164,6 +166,12 @@ TColorAttr MRColumnListView::colorForRow(short row) {
 	RowStyle style = RowStyle::Normal;
 
 	if (row >= 0 && static_cast<std::size_t>(row) < rowStyles.size()) style = rowStyles[static_cast<std::size_t>(row)];
+	if (style == RowStyle::Disabled) {
+		const uchar slot = row == focused ? kPaletteMenuGhostedSelector : kPaletteMenuGhostedDescription;
+		if (configuredColorSlotOverride(slot, configured)) return configured;
+		return TProgram::application->mapColor(slot);
+	}
+	if (row == focused) return mapColor(3);
 	switch (style) {
 		case RowStyle::OutlineHeader:
 			if (configuredColorSlotOverride(kMrPaletteOutlineFileHeader, configured)) return configured;
@@ -213,8 +221,7 @@ void MRColumnListView::draw() {
 	for (short y = 0; y < size.y; ++y) {
 		TDrawBuffer buffer;
 		const short row = static_cast<short>(topItem + y);
-		const bool selected = row == focused;
-		const TColorAttr color = selected ? mapColor(3) : colorForRow(row);
+		const TColorAttr color = colorForRow(row);
 		std::string text;
 
 		buffer.moveChar(0, ' ', color, size.x);

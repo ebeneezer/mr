@@ -104,6 +104,11 @@ class MRGdbControlChannel;
 
 class MRGdbSession {
   public:
+#if defined(__APPLE__) && defined(__aarch64__)
+	static constexpr bool supportsBreakpointAssertions = false;
+#else
+	static constexpr bool supportsBreakpointAssertions = true;
+#endif
 	MRGdbSession() noexcept;
 	~MRGdbSession();
 

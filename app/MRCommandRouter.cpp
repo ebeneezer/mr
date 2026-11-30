@@ -22,6 +22,7 @@
 #include <tvision/tv.h>
 
 #include "MRCommandRouter.hpp"
+#include "services/MRGdbSession.hpp"
 #include "MRLibraryReference.hpp"
 #include "../ui/MRWindowLayout.hpp"
 #include "router/MRCommandRouterSearch.hpp"
@@ -789,6 +790,7 @@ struct ContextMenuEntry {
 	std::string title;
 	ushort command = 0;
 	bool editSubmenu = false;
+	bool enabled = true;
 };
 
 struct LocalOutlineMenuEntry {
@@ -1314,7 +1316,7 @@ std::vector<ContextMenuEntry> buildEditorContextMenuItems(MREditWindow *win, con
 			const int line = static_cast<int>(editor->lineIndexOfOffset(target->offset)) + 1;
 			const std::vector<int> breakpointLines = editor->debuggerBreakpointLineNumbers();
 			if (std::binary_search(breakpointLines.begin(), breakpointLines.end(), line))
-				entries.push_back(ContextMenuEntry{"Edit assertion", cmMrDebuggerEditBreakpointAssert, false});
+				entries.push_back(ContextMenuEntry{"Edit assertion", cmMrDebuggerEditBreakpointAssert, false, MRGdbSession::supportsBreakpointAssertions});
 		}
 		entries.push_back(ContextMenuEntry{"Run here", cmMrDebuggerRunHere, false});
 		entries.push_back(ContextMenuEntry{"Watch", cmMrDebuggerAddWatch, false});
@@ -1353,6 +1355,7 @@ bool chooseMiniMenuCommand(TGroup &owner, MREditWindow *targetWindow, TPoint whe
 	MRColumnListView *parentList = nullptr;
 	MRColumnListView *editList = nullptr;
 	MRColumnListView *activeList = nullptr;
+	std::vector<MRColumnListView::RowStyle> styles;
 	short selected = -1;
 	short editSelected = -1;
 	const short menuWidth = miniMenuWidthForEntries(entries);
@@ -1361,12 +1364,18 @@ bool chooseMiniMenuCommand(TGroup &owner, MREditWindow *targetWindow, TPoint whe
 	command = 0;
 	if (entries.empty()) return false;
 	if (entries.size() == 1 && !entries.front().editSubmenu) {
+		if (!entries.front().enabled) return false;
 		command = entries.front().command;
 		return command != 0;
 	}
 	values.reserve(entries.size());
-	for (const ContextMenuEntry &entry : entries)
+	for (const ContextMenuEntry &entry : entries) {
+		if (!entry.enabled) {
+			if (styles.empty()) styles.resize(entries.size(), MRColumnListView::RowStyle::Normal);
+			styles[values.size()] = MRColumnListView::RowStyle::Disabled;
+		}
 		values.push_back(miniMenuDisplayText(entry, menuWidth));
+	}
 	editValues.reserve(editEntries.size());
 	for (const ContextMenuEntry &entry : editEntries)
 		editValues.push_back(entry.title);
@@ -1374,6 +1383,7 @@ bool chooseMiniMenuCommand(TGroup &owner, MREditWindow *targetWindow, TPoint whe
 	parentList = showMiniMenuList(owner, editor, where, values, nullptr, menuWidth);
 	activeList = parentList;
 	if (parentList == nullptr) return false;
+	if (!styles.empty()) parentList->setRowStyles(styles);
 	while (!done) {
 		TEvent event{};
 
@@ -1394,6 +1404,7 @@ bool chooseMiniMenuCommand(TGroup &owner, MREditWindow *targetWindow, TPoint whe
 				done = true;
 				continue;
 			}
+			if (!entries[static_cast<std::size_t>(selected)].enabled) continue;
 			if (entries[static_cast<std::size_t>(selected)].editSubmenu) {
 				const TPoint editWhere = parentList->makeGlobal(TPoint(parentList->size.x, selected - parentList->topItem));
 				if (editList == nullptr) editList = showMiniMenuList(owner, editor, editWhere, editValues);
@@ -1428,6 +1439,7 @@ bool chooseMiniMenuCommand(TGroup &owner, MREditWindow *targetWindow, TPoint whe
 				done = true;
 				continue;
 			}
+			if (!entries[static_cast<std::size_t>(selected)].enabled) continue;
 			if (entries[static_cast<std::size_t>(selected)].editSubmenu) {
 				const TPoint editWhere = parentList->makeGlobal(TPoint(parentList->size.x, selected - parentList->topItem));
 				if (editList == nullptr) editList = showMiniMenuList(owner, editor, editWhere, editValues);
