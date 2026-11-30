@@ -161,7 +161,7 @@ def read_message(stream):
     return json.loads(stream.read(int(headers['content-length'])))
 
 
-def debug(source, line, expression, use_caller=False):
+def debug(source, line, expression, use_caller=False, forced_stop=False):
     trace = Path('caller.jsonl' if use_caller else 'hits.jsonl').resolve()
     trace.unlink(missing_ok=True)
     module = Path('trialcallback.py').resolve()
@@ -187,13 +187,25 @@ def debug(source, line, expression, use_caller=False):
                 if msg['type'] == 'response':
                     pending.remove(msg['request_seq'])
                     if not msg['success']:
+                        if forced_stop and msg['command'] == 'evaluate':
+                            print('Forced Go expression error:', msg.get('message'), flush=True)
+                            send('disconnect', terminateDebuggee=True)
+                            continue
                         raise RuntimeError(msg)
                     if msg['command'] == 'initialize':
                         send('launch', program=str(Path('sample').resolve()), cwd=os.getcwd(),
-                             preRunCommands=['command script import ' + str(module),
+                             preRunCommands=[] if forced_stop else ['command script import ' + str(module),
                                              ('breakpoint set --name observe' if use_caller else
                                               f'breakpoint set --file {source.name} --line {line}'),
                                              'breakpoint command add -F trialcallback.on_hit 1'])
+                    elif msg['command'] == 'stackTrace':
+                        frames = msg['body']['stackFrames']
+                        print('Forced-stop frames:', [f['name'] for f in frames], flush=True)
+                        frame = next(f for f in frames if f['name'] == 'main.marker')
+                        send('evaluate', frameId=frame['id'], context='watch', expression=expression)
+                    elif msg['command'] == 'evaluate':
+                        print('Forced Go expression result:', msg['body'], flush=True)
+                        send('disconnect', terminateDebuggee=True)
                     elif msg['command'] == 'disconnect':
                         break
                 elif msg.get('event') == 'initialized':
@@ -201,12 +213,15 @@ def debug(source, line, expression, use_caller=False):
                 elif msg.get('event') == 'stopped':
                     body = msg['body']
                     stops.append((body.get('reason'), body.get('threadId')))
+                    if forced_stop:
+                        send('stackTrace', threadId=body['threadId'])
+                        continue
                     if len(stops) > 5:
                         raise RuntimeError('Repeated unexpected stops: ' + str(stops))
                     send('continue', threadId=body['threadId'])
                 elif msg.get('event') == 'exited':
                     exit_code = msg['body']['exitCode']
-                elif msg.get('event') == 'terminated':
+                elif msg.get('event') == 'terminated' and (not forced_stop or not stops):
                     send('disconnect', terminateDebuggee=True)
                 elif msg.get('event') == 'output':
                     print(msg['body']['output'].rstrip(), flush=True)
@@ -216,6 +231,8 @@ def debug(source, line, expression, use_caller=False):
                 dap.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 dap.kill()
+    if forced_stop:
+        return
     hits = [json.loads(row) for row in trace.read_text().splitlines()] if trace.exists() else []
     for i, hit in enumerate(hits, 1):
         print('hit', i, json.dumps(hit), flush=True)
@@ -270,7 +287,15 @@ def trial(language):
             else:
                 run([command[0], '-C', '-R', *command[1:]])
                 run(['xcrun', 'dsymutil', 'sample'])
-            debug(source, line, expr)
+            try:
+                debug(source, line, expr)
+            except ValueError:
+                if language == 'Go':
+                    print('Diagnostic: force a runtime stop to evaluate the Go operand in main.marker.', flush=True)
+                    source.write_text(code.replace('    C.observe', '    if value == 49 { runtime.Breakpoint() }\n    C.observe'))
+                    run([*command[:2], '-ldflags=-compressdwarf=false', *command[2:]])
+                    debug(source, line, expr, forced_stop=True)
+                raise
         else:
             print('Diagnostic: evaluate the same predicate in the caller of observe.', flush=True)
             debug(source, line, expr, use_caller=True)
