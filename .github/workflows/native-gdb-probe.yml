@@ -1,0 +1,82 @@
+name: Native GDB qualification
+on:
+  push:
+    branches: [apple-silicon]
+    paths:
+      - '.github/workflows/native-gdb-probe.yml'
+      - 'regression/native-gdb-assertions.py'
+      - 'regression/build-darwin-gdb-probe.sh'
+      - 'regression/MRNativeGdbProbe.cpp'
+permissions:
+  contents: read
+jobs:
+  probe:
+    name: MR session / ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - uses: actions/checkout@v6.1.0
+        with:
+          persist-credentials: false
+      - name: Prepare Linux development tools
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y install gdb fp-compiler libncurses-dev libgpm-dev libffi-dev libpcre2-dev libpango1.0-dev libcairo2-dev libcurl4-openssl-dev libarchive-dev libssl-dev pulseaudio-utils
+          gdb --version
+          rustc --version
+          go version
+          fpc -iV
+      - name: Prepare Darwin development tools
+        if: runner.os == 'macOS'
+        run: |
+          uname -sm
+          sw_vers
+          brew install gmp mpfr make texinfo gpatch pkgconf pcre2 pango cairo curl libarchive openssl@3
+          echo "PKG_CONFIG_PATH=$(brew --prefix curl)/lib/pkgconfig:$(brew --prefix libarchive)/lib/pkgconfig:$(brew --prefix openssl@3)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - name: Build and install the native GDB candidate
+        if: runner.os == 'macOS'
+        run: bash regression/build-darwin-gdb-probe.sh
+      - name: Link the probe against the production MR objects
+        shell: bash
+        run: |
+          makecmd=make
+          patchcmd=patch
+          if [[ "$RUNNER_OS" == macOS ]]; then makecmd=gmake; patchcmd=gpatch; fi
+          cat > "$RUNNER_TEMP/session.mk" <<'MAKE'
+          include Makefile
+          $(MR_PROBE): regression/MRNativeGdbProbe.cpp $(CORE_CXX_OBJECTS) $(C_OBJECTS) $(TVISION_LIB)
+          	$(CXX) $(CXXFLAGS) -I. -o "$@" $^ $(LDFLAGS)
+          MAKE
+          "$makecmd" -f "$RUNNER_TEMP/session.mk" MR_PROBE="$RUNNER_TEMP/mr-session-probe" CXX=clang++ PATCH="$patchcmd" "$RUNNER_TEMP/mr-session-probe" > "$RUNNER_TEMP/mr-link.log" 2>&1 || { tail -60 "$RUNNER_TEMP/mr-link.log"; exit 1; }
+      - name: Require the Darwin C worker breakpoint, source step and clean exit
+        if: runner.os == 'macOS'
+        run: python3 -u regression/native-gdb-assertions.py "$RUNNER_TEMP/mr-session-probe" C
+      - name: Prepare the official Linux FreeBASIC compiler
+        if: runner.os == 'Linux'
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 https://github.com/freebasic/fbc/releases/download/1.10.1/FreeBASIC-1.10.1-source-bootstrap.tar.xz -o fbc.tar.xz
+          echo '2fae2c66b435240d4de11bb534843baa188574508a8a5bdaa5020bf729bf0a3e  fbc.tar.xz' | sha256sum -c -
+          tar xf fbc.tar.xz
+          cd FreeBASIC-1.10.1-source-bootstrap
+          make -j"$(nproc)" bootstrap-minimal ENABLE_STANDALONE=1 > "$RUNNER_TEMP/fbc.log" 2>&1 || { tail -30 "$RUNNER_TEMP/fbc.log"; exit 1; }
+          bin/fbc -version
+          echo "$PWD/bin" >> "$GITHUB_PATH"
+      - name: Prepare additional native Mac compilers
+        if: runner.os == 'macOS'
+        working-directory: ${{ runner.temp }}
+        run: |
+          brew install go fpc
+          curl -fsSL --retry 3 https://github.com/metaneutrons/freebasic-ng/releases/download/v1.26.0/freebasic-ng-1.26.0-darwin-aarch64.tar.xz -o fbc.tar.xz
+          echo '55e3316f99eb7e788cc39288114184d390c928a74e9d44b154054b6f23491147  fbc.tar.xz' | shasum -a 256 -c -
+          tar xf fbc.tar.xz
+          echo "$RUNNER_TEMP/freebasic-ng-1.26.0-darwin-aarch64/bin" >> "$GITHUB_PATH"
+      - name: Compare all six languages
+        run: python3 -u regression/native-gdb-assertions.py "$RUNNER_TEMP/mr-session-probe" C C++ Rust Go Pascal FreeBASIC
