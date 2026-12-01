@@ -320,8 +320,8 @@ only the state whose key includes that dimension.
   \centering
   \includegraphics[width=\textwidth]{assets/mr-deferred-scan-windows.pdf}
   \caption{Finite packet planning and ordered publication. The viewport demand
-  reserves uncovered spans; independently pinned workers return immutable
-  packet results; the owner ledger accepts exact matches and publishes only a
+  reserves uncovered spans. The example shows Linux CPU assignments. Workers
+  return immutable packet results. The owner ledger accepts exact matches and publishes only a
   confirmed state chain or complete visible window. Older finite packets may
   still enlarge the ledger without replacing a newer viewport projection.}
   \label{fig:deferred-scan-windows}
@@ -362,9 +362,10 @@ packet to an adopted result.
   \includegraphics[width=\textwidth]{assets/mr-coprocessor-lanes.pdf}
   \caption{Coprocessor execution and result adoption. The four finite lanes
   classify distinct workload and result contracts; they are not queues or
-  priorities. Every finite work unit receives an independently pinned one-shot
-  worker. Results converge on the bounded UI mailbox, where the exact domain
-  owner accepts, adopts, or discards them. A blocking external source is the
+  priorities. Every finite work unit receives its own one-shot
+  worker. The CPU numbers illustrate Linux affinity. Results converge on the
+  bounded UI mailbox, where the exact domain owner accepts, adopts, or
+  discards them. A blocking external source is the
   explicit lifetime-bound worker exception.}
   \label{fig:coprocessor-lanes}
 \end{figure}
@@ -387,14 +388,17 @@ covered spans. This keeps scheduler mechanics separate from semantic
 equivalence.
 
 Every ordinary finite submission creates its own \texttt{std::thread}. The
-worker receives the next monotone \texttt{workerOrdinal}; its assigned core is
+worker receives the next monotone \texttt{workerOrdinal}. For a nonempty CPU
+list, MR selects an entry
 computed once as
 
 \begin{center}
 \texttt{allowedCoreIds[workerOrdinal \% allowedCoreIds.size()]}
 \end{center}
 
-and remains stable for that worker's lifetime. The number of workers is not
+and retains that assignment for the worker's lifetime. Linux requests affinity
+to the selected CPU. Apple Silicon records a logical slot
+(Section~\ref{sec:apple-worker-placement}). The number of workers is not
 capped by the number of cores. More workers continue around the same modulo
 sequence, so independent work does not become a lane-wide queue merely because
 all cores already have an assignment.
@@ -607,8 +611,8 @@ page~\pageref{fig:minimap-function-flow} follows the complete data path.
   \centering
   \includegraphics[width=\textwidth]{assets/mr-minimap-function-flow.pdf}
   \caption{Minimap function flow. An editor owner plans uncovered spans from
-  its bounded warm-window ledger. Independently pinned text and overlay
-  packets return immutable projections; an exact visible window is adopted
+  its bounded warm-window ledger. Independent text and overlay workers
+  return immutable projections; an exact visible window is adopted
   before \texttt{drawGutter} writes ordinary TVision buffers.}
   \label{fig:minimap-function-flow}
 \end{figure}
@@ -1510,7 +1514,7 @@ or suspended VM. Those handles do not become a second session model.
 The background routes also give the story a concrete hardware dimension. Each
 finite background or staged Execution Session submits a \texttt{MacroJob} in
 the macro lane. That work unit receives its own one-shot worker, monotone
-\texttt{workerOrdinal}, and stable modulo assignment to an allowed core. The
+\texttt{workerOrdinal}, and the same round-robin assignment as a scan worker. The
 lane classifies the job but does not serialize unrelated macro owners behind a
 single lane worker. UI-affine and foreground-delay sessions do not enter this
 path, and a session paused for UI adoption retains no worker.
@@ -1526,7 +1530,7 @@ worker execution and result delivery.
   \includegraphics[width=\textwidth]{assets/mrmac-exec-session-scheduler-routes.pdf}
   \caption{Execution-session routing. UI-affine and foreground-delay work
   remain on the UI thread. Each finite background or staged-background job
-  receives an independently pinned one-shot worker in the Macro classification
+  receives its own one-shot worker in the Macro classification
   lane. The logical session may outlive that worker while its staged result
   waits for exact domain acceptance.}
   \label{fig:mrmac-session-routes}
@@ -1906,6 +1910,65 @@ leaves those pixels identical, while changing the background recolors the
 area around the glyph. A monochrome outline of the same code point takes
 the requested foreground. This accounts for the difference between the
 text sample in Color Setup and the marker displayed in the editor.
+
+\clearpage
+\section{Worker distribution and CPU placement}
+\label{sec:apple-worker-placement}
+
+Both builds use the number of entries in their CPU list to size scan work. For
+example, the line indexer reserves uncovered byte ranges in packets of up
+to eight MiB. It subtracts the current generation's active packets from
+its worker budget before reserving more. The syntax scanner divides line
+ranges between establishing lexical context and preparing visible lines.
+Each submitted packet gets its own Compute worker. A background-safe or
+staged macro gets a Macro worker. A staged result returns to the UI thread
+for acceptance and playback. These lanes describe what the worker does.
+MR sets no per-lane OS priority or Apple quality-of-service (QoS) class.
+
+The coprocessor numbers new workers consecutively across owners and lanes.
+Given a list of length \(N>0\), worker \(w\) takes the entry at index
+\(w\bmod N\). An owner can use the count to bound a scan while other owners
+continue submitting work. On a machine reporting eight logical CPUs,
+worker~8 therefore reuses worker~0's slot even if worker~0 is still active.
+Figure~\ref{fig:apple-worker-placement} shows what that reuse means on each
+platform.
+
+\begin{figure}[htb]
+\centering
+\renewcommand{\arraystretch}{1.2}
+\begin{tabular}{@{}lrrrr@{}}
+\hline
+Worker ordinal & 6 & 7 & 8 & 9 \\
+Index in an eight-entry list & 6 & 7 & 0 & 1 \\
+\hline
+Linux affinity target (allowed CPUs 2--9) & 8 & 9 & 2 & 3 \\
+macOS logical slot (eight logical CPUs) & 6 & 7 & 0 & 1 \\
+\hline
+\end{tabular}
+\caption{Four consecutive workers cross the round-robin boundary.
+The Linux row gives requested kernel CPU IDs. The macOS row gives the slot
+numbers visible in MR's Performance Panel.}
+\label{fig:apple-worker-placement}
+\end{figure}
+
+\paragraph{Linux x86-64.}
+At startup, \texttt{sched\_getaffinity} supplies the permitted logical CPU
+IDs in ascending order, including any gaps. At worker start,
+\texttt{pthread\_setaffinity\_np} requests a mask containing only the
+selected CPU. A successful call binds the thread to that CPU. A failed
+call increments the affinity error count and the worker continues.
+
+\paragraph{macOS on Apple Silicon.}
+MR reads \texttt{hw.logicalcpu} and constructs slots zero through \(N-1\).
+Both builds fall back to the online processor count if the preferred query
+yields no usable list. On macOS the worker records its OS thread ID and
+slot, and returns \texttt{ENOTSUP} for CPU binding. The Performance Panel
+therefore displays \texttt{cpu:slot 0}, for example, and excludes this
+expected status from its affinity error count. macOS chooses the actual
+core and may migrate the thread. A slot identifies neither a performance
+core nor an efficiency core. In particular, the slot gives no evidence
+that macOS ran a syntax scan on a performance core or a macro on an
+efficiency core.
 
 \chapter{settings.mrmac: canonical bootstrap and executable state}
 \label{ch:settings-bootstrap}
