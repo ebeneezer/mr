@@ -8617,7 +8617,10 @@ Parameters:
 \item[message] String-like user-visible message.
 \end{description}
 
-Displays an error marquee message.
+Displays the supplied text on the Message Line in the error style without
+opening a dialog. For errors reported by MR, see
+\hyperref[sec:macro-diagnostics]{Diagnostic model} on
+page~\pageref*{sec:macro-diagnostics}.
 
 \paragraph{Example macro.}
 \begin{verbatim}
@@ -13161,6 +13164,19 @@ procedure.
 
 \begin{mrmacextension}
 \section{Diagnostic model}
+\label{sec:macro-diagnostics}
+\index{Message Line!macro errors}
+\index{Diagnostics!macro errors}
+
+During normal use, MR reports macro loading, compilation and runtime errors
+only in the log. Earlier versions also displayed some failures from
+file profile macros, key bindings and modeless window callbacks on the
+Message Line.
+
+To tell the user about an error, call
+\hyperref[prim:procedure-marquee-error]{MARQUEE\_ERROR} explicitly.
+For a staged background macro, MR displays the message only after accepting
+the result. If an edit causes a version conflict, MR discards the message.
 
 Compiler diagnostics identify a source line and a concrete syntax, type or
 declaration problem. Runtime diagnostics identify the failed operation while
@@ -13207,6 +13223,11 @@ footnotes in this manual identify comparable names where migration is likely.
 
 \chapter{Command Index}
 
+% Let long command names wrap inside the two index columns.
+\begingroup
+\raggedright
+\renewcommand{\_}{\textunderscore\allowbreak}
 \printindex
+\endgroup
 
 \end{document}
