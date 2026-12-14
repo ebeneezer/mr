@@ -41,9 +41,29 @@ void MRFileEditor::clearLineIndexWarmupTask(std::uint64_t expectedTaskId) noexce
 
 bool MRFileEditor::applyLineIndexWarmup(const mr::editor::LineIndexScanPacket &packet, std::size_t expectedVersion, std::uint64_t expectedTaskId) {
 	const bool exactLineCountWasKnown = mBufferModel.exactLineCountKnown();
+	const bool provisional = !exactLineCountWasKnown && useApproximateLargeFileMetrics() && mBufferModel.cursor() != 0;
+	const std::size_t oldLine = provisional ? cachedCursorLineIndex() : 0;
 	if (!mBufferModel.adoptLineIndexScanPacket(packet, expectedVersion)) return false;
 	mCachedCursorLineDocumentId = 0;
 	clearLineIndexWarmupTask(expectedTaskId);
+
+	// A distant jump can precede the index. Keep the same byte on the
+	// same screen row when its provisional line number changes.
+	const std::size_t newLine = provisional ? cachedCursorLineIndex() : 0;
+	if (newLine != oldLine) {
+		const bool freeEnd = freeCursorMovementEnabled() && mBufferModel.cursor() == mBufferModel.length();
+		const std::size_t extraRows = freeEnd && mCursorVisualLine > oldLine ? mCursorVisualLine - oldLine : 0;
+		const std::size_t oldVisible = visibleLineForDocumentLine(oldLine + (mBufferModel.hasSelection() ? 0 : extraRows));
+		mCursorVisualLine = newLine + extraRows;
+		const std::size_t top = static_cast<std::size_t>(std::max(0, delta.y));
+		if (oldVisible >= top && oldVisible - top < static_cast<std::size_t>(visibleTextRows())) {
+			const std::size_t row = oldVisible - top;
+			const std::size_t visible = visibleLineForDocumentLine(displayedCursorLineIndex());
+			const std::size_t newTop = visible > row ? visible - row : 0;
+			if (newTop > static_cast<std::size_t>(std::max(0, limit.y - size.y))) updateMetrics();
+			scrollTo(delta.x, static_cast<int>(std::min<std::size_t>(newTop, std::numeric_limits<int>::max())));
+		}
+	}
 
 	if (mBufferModel.exactLineCountKnown()) {
 		static_cast<void>(cancelViewportFoldWarmup());

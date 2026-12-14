@@ -18,6 +18,51 @@ Before the fix, all five runs initially displayed line 4. After the fix, all fiv
 
 The editor counts actual line breaks up to 256 KiB beyond the confirmed prefix. More distant positions can still use estimates until indexing catches up. The standalone `MRCursorLineProbe.cpp` checks LF, CRLF, a packet boundary inside CRLF and the absence of a synchronous full index build on a distant lookup.
 
+### Follow-up after phase 5 — Jumping during indexing
+
+An immediate Ctrl+End moved the cursor to the correct byte, but later
+index packets revised the estimated line number without moving the
+viewport with it. The indicator eventually showed the correct line while
+the last line and cursor disappeared. The correction preserves the screen
+row of a visible cursor as the estimate changes. The line number can still
+be provisional while the background index is incomplete.
+
+On both CPUs the original and phase 5 (`202184f`) each failed all five
+early jumps. The fixed build passed all five per machine. Its settled
+minimap cells and attributes matched those of a second jump after indexing.
+All three builds passed both returns to the start and the later jump.
+
+| Fixed build | Early jump to visible cursor | Early jump to exact position and minimap | Indexed jump to exact position and minimap |
+|---|---:|---:|---:|
+| M1 | 31.24 ms | 783.57 ms | 19.71 ms |
+| N150 | 28.82 ms | 1,048.82 ms | 16.82 ms |
+
+The [30 terminal trials](cursor-jumps.csv) rotated build order over five
+rounds per machine without flushing the file cache. Each column above is
+the median from the keypress. A fresh 120 × 40 terminal opened the same
+1,000,000,000-byte enwik9 file with XML coloring, automatic bracket pairing,
+a leading fold gutter and a four-column trailing minimap.
+
+1. Send Ctrl+End as soon as the opening XML tag appears. Leave the editor
+   untouched for three seconds. Check that the last text remains in view
+   and the cursor settles at line 13,147,026, column 107.
+2. Send Ctrl+Home, Ctrl+End and Ctrl+Home at approximately 3.00, 3.65
+   and 4.50 seconds from the first jump. Check the first line at column 1
+   on both returns. Compare the two settled end-of-file minimaps.
+
+In the CSV, `cursor_ms` records the first visible cursor on the expected
+text. It can be transient in failing builds. `ready_ms` also requires the
+exact indicator and the expected nonempty Braille cell count (88 at the
+end, 66 at the start). Empty fields mean the milestone was not observed.
+`settled_ok` checks the final state of each step. The first jump can fail
+that check even after a correct initial redraw. `same_end_minimap` compares
+all 102 body cells, including attributes, at both end positions.
+
+Separate editor checks on each machine exercised seven scenarios with LF,
+CRLF and mixed LF, CRLF and CR. They covered jumps to the end and middle,
+an intentionally offscreen cursor, a selection, five virtual rows past
+the end, a return to the start and a pending line request. All 21 passed.
+
 ## Interactive results
 
 Times are in milliseconds. Speedup is the reference median divided by the candidate median. The p95 is the 20th sorted observation out of 21. A win is a lower wall-clock time in the same pair. Each row describes one workload. The workloads have different costs and frequencies, so there is no aggregate editor speedup.
