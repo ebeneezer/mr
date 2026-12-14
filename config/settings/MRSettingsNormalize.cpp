@@ -32,14 +32,15 @@ bool loadAndNormalizeSettingsSource(const std::string &settingsPath, const std::
 	if (!resetSettingsSnapshot(activeSettingsPath, snapshot, errorMessage)) return false;
 
 	for (const MRParsedSettingsAssignment &assignment : document.assignments) {
-		MRSettingsKeyClass keyClass = classifySettingsKey(assignment.key);
+		bool serialized = false;
+		const MRSettingsKeyClass keyClass = classifySettingsKey(assignment.key, serialized);
 
 		if (keyClass == MRSettingsKeyClass::Unknown) {
 			markFlag(activeReport, MRSettingsLoadReport::UnknownKeyDropped);
 			++activeReport.ignoredAssignmentCount;
 			continue;
 		}
-		if (isCanonicalSerializedSettingsKey(assignment.key) && !canonicalKeysSeen.insert(assignment.key).second) {
+		if (serialized && !canonicalKeysSeen.insert(assignment.key).second) {
 			markFlag(activeReport, MRSettingsLoadReport::DuplicateKeySeen);
 			++activeReport.duplicateAssignmentCount;
 		}
@@ -63,7 +64,7 @@ bool loadAndNormalizeSettingsSource(const std::string &settingsPath, const std::
 			++activeReport.appliedAssignmentCount;
 			continue;
 		}
-		if (!applySettingsSnapshotAssignment(snapshot, assignment.key, assignment.value, &applyError)) {
+		if (!applySettingsSnapshotAssignment(snapshot, keyClass, assignment.key, assignment.value, &applyError)) {
 			markFlag(activeReport, MRSettingsLoadReport::InvalidValueReset);
 			++activeReport.ignoredAssignmentCount;
 			continue;

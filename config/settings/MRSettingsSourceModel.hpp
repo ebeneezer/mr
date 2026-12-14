@@ -34,7 +34,6 @@ struct MRParsedSettingsDocument {
 };
 
 struct MRFlattenedEditProfile {
-	std::string id;
 	std::string name;
 	std::vector<std::string> extensions;
 	std::map<std::string, std::string> settings;
@@ -50,6 +49,7 @@ std::string unescapeMrmacSingleQuotedLiteral(const std::string &value);
 std::string joinStrings(const std::vector<std::string> &values, std::string_view separator);
 MRParsedSettingsDocument parseSettingsDocument(std::string_view source, bool acceptLegacyFeProfileToken);
 std::size_t countLegacyFeProfileDirectives(std::string_view source);
+void preserveWorkspaceRecords(std::string &canonicalSource, std::string_view previousSource);
 MRFlattenedSettingsDocument flattenSettingsDocument(const MRParsedSettingsDocument &document);
 void appendChange(std::vector<MRSettingsChangeEntry> &changes, MRSettingsChangeEntry::Kind kind, const std::string &scope, const std::string &key, const std::string &oldValue, const std::string &newValue);
 void diffFlatMap(const std::string &scope, const std::map<std::string, std::string> &beforeMap, const std::map<std::string, std::string> &afterMap, std::vector<MRSettingsChangeEntry> &changes);

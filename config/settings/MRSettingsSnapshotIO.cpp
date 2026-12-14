@@ -6,6 +6,7 @@
 #include "MRSettingsCompilerProfiles.hpp"
 #include "MRSettingsRuntimeState.hpp"
 #include "MRSettingsSnapshotIO.hpp"
+#include "MRSettingsSourceModel.hpp"
 #include "MRSettingsStorage.hpp"
 #include "MRSettingsThemesProfiles.hpp"
 
@@ -14,11 +15,11 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
-#include <regex>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -223,15 +224,22 @@ void accumulateSettingsChangeCounts(const std::vector<MRSettingsChangeEntry> &ch
 			++changedCount;
 }
 
-std::string escapeMrmacSingleQuotedLiteral(const std::string &value) {
-	std::string out;
-	out.reserve(value.size() + 8);
-	for (char ch : value) {
-		if (ch == '\'') out += "''";
-		else
-			out.push_back(ch);
+void appendEscapedLiteral(std::string &source, std::string_view value) {
+	std::size_t start = 0;
+	for (std::size_t quote = value.find('\''); quote != std::string_view::npos; quote = value.find('\'', start)) {
+		source.append(value.substr(start, quote - start + 1));
+		source.push_back('\'');
+		start = quote + 1;
 	}
-	return out;
+	source.append(value.substr(start));
+}
+
+void appendSettingsRecord(std::string &source, std::string_view key, std::string_view value, std::string_view prefix = "MRSETUP('") {
+	source += prefix;
+	source += key;
+	source += "', '";
+	appendEscapedLiteral(source, value);
+	source += "');\n";
 }
 
 std::string escapePayloadQuotedString(std::string_view value) {
@@ -262,7 +270,7 @@ std::string escapePayloadQuotedString(std::string_view value) {
 	return escaped;
 }
 
-std::string serializeScopedHistoryRecord(std::string_view key, MRDialogHistoryScope scope, std::string_view valueMemberName, std::string_view value) {
+void appendScopedHistoryRecord(std::string &source, std::string_view key, MRDialogHistoryScope scope, std::string_view valueMemberName, std::string_view value) {
 	std::string payload = "scope=\"";
 	payload += escapePayloadQuotedString(dialogHistoryScopeName(scope));
 	payload += "\" ";
@@ -270,17 +278,17 @@ std::string serializeScopedHistoryRecord(std::string_view key, MRDialogHistorySc
 	payload += "=\"";
 	payload += escapePayloadQuotedString(value);
 	payload += '"';
-	return "MRSETUP('" + std::string(key) + "', '" + escapeMrmacSingleQuotedLiteral(payload) + "');\n";
+	appendSettingsRecord(source, key, payload);
 }
 
 void appendHistoryRecords(std::string &source, const char *key, const std::vector<std::string> &values) {
 	for (const std::string &value : values)
-		source += "MRSETUP('" + std::string(key) + "', '" + escapeMrmacSingleQuotedLiteral(value) + "');\n";
+		appendSettingsRecord(source, key, value);
 }
 
 void appendScopedHistoryRecords(std::string &source, const char *key, MRDialogHistoryScope scope, const std::vector<std::string> &values) {
 	for (const std::string &value : values)
-		source += serializeScopedHistoryRecord(key, scope, "value", value);
+		appendScopedHistoryRecord(source, key, scope, "value", value);
 }
 
 } // namespace
@@ -321,25 +329,10 @@ bool ensureDirectoryTree(const std::string &directoryPath, std::string *errorMes
 bool writeNormalizedBootstrapFiles(const MRSettingsSnapshot &snapshot, std::string_view previousSource, const std::string &canonicalSource, std::string *errorMessage) {
 	const std::string settingsPath = normalizeConfiguredPathInput(snapshot.paths.settingsMacroUri);
 	const std::filesystem::path settingsDir = std::filesystem::path(settingsPath).parent_path();
-	static const std::regex workspacePattern(R"(MRSETUP\s*\(\s*'WORKSPACE'\s*,\s*'((?:''|[^'])*)'\s*\)\s*;?)", std::regex_constants::ECMAScript | std::regex_constants::icase);
 	std::string finalSource = canonicalSource;
-	std::string previousText(previousSource);
-	std::smatch match;
-	std::string workspaceLines;
 	std::error_code ec;
 
-	while (std::regex_search(previousText, match, workspacePattern)) {
-		workspaceLines += "MRSETUP('WORKSPACE', '";
-		workspaceLines += match[1].str();
-		workspaceLines += "');\n";
-		previousText = match.suffix().str();
-	}
-	if (!workspaceLines.empty()) {
-		const std::size_t endMacro = finalSource.rfind("END_MACRO;");
-
-		if (endMacro != std::string::npos) finalSource.insert(endMacro, workspaceLines);
-	}
-
+	preserveWorkspaceRecords(finalSource, previousSource);
 	if (!validateSettingsMacroFilePath(settingsPath, errorMessage)) return false;
 	if (!settingsDir.empty()) {
 		std::filesystem::create_directories(settingsDir, ec);
@@ -413,9 +406,7 @@ bool setSnapshotWorkspaceHistoryLimit(MRSettingsSnapshot &snapshot, int value, s
 	return true;
 }
 
-bool setSnapshotEditProfiles(MRSettingsSnapshot &snapshot, const std::vector<MREditExtensionProfile> &profiles, std::string *errorMessage) {
-	std::vector<MREditExtensionProfile> normalized = profiles;
-
+bool setSnapshotEditProfiles(MRSettingsSnapshot &snapshot, std::vector<MREditExtensionProfile> normalized, std::string *errorMessage) {
 	for (MREditExtensionProfile &profile : normalized) {
 		profile.id = canonicalEditProfileId(profile.id);
 		profile.name = canonicalEditProfileName(profile.name);
@@ -576,190 +567,208 @@ std::string buildSettingsMacroSource(const MRSettingsSnapshot &snapshot) {
 	const MREditSettingDescriptor *descriptors = editSettingDescriptors(descriptorCount);
 
 	source += "$MACRO MR_SETTINGS FROM EDIT;\n";
-	source += "MRSETUP('" + std::string(mrSettingsVersionSetupKey()) + "', '" + escapeMrmacSingleQuotedLiteral(mrCurrentPersistenceVersionString()) + "');\n";
-	source += "MRSETUP('SETTINGSPATH', '" + escapeMrmacSingleQuotedLiteral(settingsPath) + "');\n";
-	source += "MRSETUP('MACROPATH', '" + escapeMrmacSingleQuotedLiteral(macroDir) + "');\n";
-	source += "MRSETUP('HELPPATH', '" + escapeMrmacSingleQuotedLiteral(helpPath) + "');\n";
-	source += "MRSETUP('TEMPDIR', '" + escapeMrmacSingleQuotedLiteral(tempDir) + "');\n";
-	source += "MRSETUP('SHELLPATH', '" + escapeMrmacSingleQuotedLiteral(shellPath) + "');\n";
-	source += "MRSETUP('WINDOW_MANAGER', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.windowManagerEnabled)) + "');\n";
-	source += "MRSETUP('HERO_MESSAGES_ON_MESSAGELINE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.heroMessageSettings.onMessageLine)) + "');\n";
-	source += "MRSETUP('HERO_MESSAGES_IN_LOGFILE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.heroMessageSettings.inLogFile)) + "');\n";
-	source += "MRSETUP('HERO_MESSAGES_FILE_THRESHOLD_MB', '" + std::to_string(snapshot.heroMessageSettings.fileThresholdMb) + "');\n";
-	source += "MRSETUP('AUTODETECT_BINARY_FILES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.autoDetectBinaryFiles)) + "');\n";
-	source += "MRSETUP('FILE_DIALOG_SHOW_HIDDEN_FILES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.fileDialogShowHiddenFiles)) + "');\n";
-	source += "MRSETUP('SEARCH_TEXT_TYPE', '" + escapeMrmacSingleQuotedLiteral(formatSearchTextType(snapshot.searchDialogOptions.textType)) + "');\n";
-	source += "MRSETUP('SEARCH_DIRECTION', '" + escapeMrmacSingleQuotedLiteral(formatSearchDirection(snapshot.searchDialogOptions.direction)) + "');\n";
-	source += "MRSETUP('SEARCH_MODE', '" + escapeMrmacSingleQuotedLiteral(formatSearchMode(snapshot.searchDialogOptions.mode)) + "');\n";
-	source += "MRSETUP('SEARCH_CASE_SENSITIVE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.searchDialogOptions.caseSensitive)) + "');\n";
-	source += "MRSETUP('SEARCH_GLOBAL_SEARCH', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.searchDialogOptions.globalSearch)) + "');\n";
-	source += "MRSETUP('SEARCH_RESTRICT_MARKED_BLOCK', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.searchDialogOptions.restrictToMarkedBlock)) + "');\n";
-	source += "MRSETUP('SEARCH_ALL_WINDOWS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.searchDialogOptions.searchAllWindows)) + "');\n";
-	source += "MRSETUP('SAR_TEXT_TYPE', '" + escapeMrmacSingleQuotedLiteral(formatSearchTextType(snapshot.sarDialogOptions.textType)) + "');\n";
-	source += "MRSETUP('SAR_DIRECTION', '" + escapeMrmacSingleQuotedLiteral(formatSearchDirection(snapshot.sarDialogOptions.direction)) + "');\n";
-	source += "MRSETUP('SAR_MODE', '" + escapeMrmacSingleQuotedLiteral(formatSarMode(snapshot.sarDialogOptions.mode)) + "');\n";
-	source += "MRSETUP('SAR_LEAVE_CURSOR_AT', '" + escapeMrmacSingleQuotedLiteral(formatSarLeaveCursor(snapshot.sarDialogOptions.leaveCursorAt)) + "');\n";
-	source += "MRSETUP('SAR_CASE_SENSITIVE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.sarDialogOptions.caseSensitive)) + "');\n";
-	source += "MRSETUP('SAR_GLOBAL_SEARCH', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.sarDialogOptions.globalSearch)) + "');\n";
-	source += "MRSETUP('SAR_RESTRICT_MARKED_BLOCK', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.sarDialogOptions.restrictToMarkedBlock)) + "');\n";
-	source += "MRSETUP('SAR_ALL_WINDOWS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.sarDialogOptions.searchAllWindows)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_FILESPEC', '" + escapeMrmacSingleQuotedLiteral(snapshot.multiSearchDialogOptions.filespec) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_TEXT', '" + escapeMrmacSingleQuotedLiteral(snapshot.multiSearchDialogOptions.searchText) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_STARTING_PATH', '" + escapeMrmacSingleQuotedLiteral(normalizeConfiguredPathInput(snapshot.multiSearchDialogOptions.startingPath)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_SUBDIRECTORIES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSearchDialogOptions.searchSubdirectories)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_CASE_SENSITIVE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSearchDialogOptions.caseSensitive)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_REGULAR_EXPRESSIONS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSearchDialogOptions.regularExpressions)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_WHOLE_WORDS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSearchDialogOptions.wholeWords)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_FILES_IN_MEMORY', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSearchDialogOptions.searchFilesInMemory)) + "');\n";
-	source += "MRSETUP('MULTI_SEARCH_RESTRICT_WORKSPACE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSearchDialogOptions.restrictToWorkspace)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_FILESPEC', '" + escapeMrmacSingleQuotedLiteral(snapshot.multiSarDialogOptions.filespec) + "');\n";
-	source += "MRSETUP('MULTI_SAR_TEXT', '" + escapeMrmacSingleQuotedLiteral(snapshot.multiSarDialogOptions.searchText) + "');\n";
-	source += "MRSETUP('MULTI_SAR_REPLACEMENT', '" + escapeMrmacSingleQuotedLiteral(snapshot.multiSarDialogOptions.replacementText) + "');\n";
-	source += "MRSETUP('MULTI_SAR_STARTING_PATH', '" + escapeMrmacSingleQuotedLiteral(normalizeConfiguredPathInput(snapshot.multiSarDialogOptions.startingPath)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_SUBDIRECTORIES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.searchSubdirectories)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_CASE_SENSITIVE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.caseSensitive)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_REGULAR_EXPRESSIONS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.regularExpressions)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_WHOLE_WORDS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.wholeWords)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_FILES_IN_MEMORY', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.searchFilesInMemory)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_KEEP_FILES_OPEN', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.keepFilesOpen)) + "');\n";
-	source += "MRSETUP('MULTI_SAR_RESTRICT_WORKSPACE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.multiSarDialogOptions.restrictToWorkspace)) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_PATH', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.outputPath) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_PAGE_SEPARATOR', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.pageSeparatorLiteral) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_FONT_FAMILY', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.fontFamily) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_FONT_SIZE', '" + std::to_string(snapshot.pdfExportSettings.fontSizePoints) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_HEADER_LINE', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.headerLine) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_FOOTER_LINE', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.footerLine) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_TEXT_WIDTH', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.textWidth) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_LEFT_MARGIN_POINTS', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.leftMarginPoints) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_RIGHT_MARGIN_POINTS', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.rightMarginPoints) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_TOP_MARGIN_POINTS', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.topMarginPoints) + "');\n";
-	source += "MRSETUP('PDF_EXPORT_BOTTOM_MARGIN_POINTS', '" + escapeMrmacSingleQuotedLiteral(snapshot.pdfExportSettings.bottomMarginPoints) + "');\n";
-	source += "MRSETUP('ACQUIRE_COMMAND', '" + escapeMrmacSingleQuotedLiteral(snapshot.acquireSettings.commandLine) + "');\n";
+	appendSettingsRecord(source, mrSettingsVersionSetupKey(), mrCurrentPersistenceVersionString());
+	appendSettingsRecord(source, "SETTINGSPATH", settingsPath);
+	appendSettingsRecord(source, "MACROPATH", macroDir);
+	appendSettingsRecord(source, "HELPPATH", helpPath);
+	appendSettingsRecord(source, "TEMPDIR", tempDir);
+	appendSettingsRecord(source, "SHELLPATH", shellPath);
+	appendSettingsRecord(source, "WINDOW_MANAGER", formatEditSetupBoolean(snapshot.windowManagerEnabled));
+	appendSettingsRecord(source, "HERO_MESSAGES_ON_MESSAGELINE", formatEditSetupBoolean(snapshot.heroMessageSettings.onMessageLine));
+	appendSettingsRecord(source, "HERO_MESSAGES_IN_LOGFILE", formatEditSetupBoolean(snapshot.heroMessageSettings.inLogFile));
+	appendSettingsRecord(source, "HERO_MESSAGES_FILE_THRESHOLD_MB", std::to_string(snapshot.heroMessageSettings.fileThresholdMb));
+	appendSettingsRecord(source, "AUTODETECT_BINARY_FILES", formatEditSetupBoolean(snapshot.autoDetectBinaryFiles));
+	appendSettingsRecord(source, "FILE_DIALOG_SHOW_HIDDEN_FILES", formatEditSetupBoolean(snapshot.fileDialogShowHiddenFiles));
+	appendSettingsRecord(source, "SEARCH_TEXT_TYPE", formatSearchTextType(snapshot.searchDialogOptions.textType));
+	appendSettingsRecord(source, "SEARCH_DIRECTION", formatSearchDirection(snapshot.searchDialogOptions.direction));
+	appendSettingsRecord(source, "SEARCH_MODE", formatSearchMode(snapshot.searchDialogOptions.mode));
+	appendSettingsRecord(source, "SEARCH_CASE_SENSITIVE", formatEditSetupBoolean(snapshot.searchDialogOptions.caseSensitive));
+	appendSettingsRecord(source, "SEARCH_GLOBAL_SEARCH", formatEditSetupBoolean(snapshot.searchDialogOptions.globalSearch));
+	appendSettingsRecord(source, "SEARCH_RESTRICT_MARKED_BLOCK", formatEditSetupBoolean(snapshot.searchDialogOptions.restrictToMarkedBlock));
+	appendSettingsRecord(source, "SEARCH_ALL_WINDOWS", formatEditSetupBoolean(snapshot.searchDialogOptions.searchAllWindows));
+	appendSettingsRecord(source, "SAR_TEXT_TYPE", formatSearchTextType(snapshot.sarDialogOptions.textType));
+	appendSettingsRecord(source, "SAR_DIRECTION", formatSearchDirection(snapshot.sarDialogOptions.direction));
+	appendSettingsRecord(source, "SAR_MODE", formatSarMode(snapshot.sarDialogOptions.mode));
+	appendSettingsRecord(source, "SAR_LEAVE_CURSOR_AT", formatSarLeaveCursor(snapshot.sarDialogOptions.leaveCursorAt));
+	appendSettingsRecord(source, "SAR_CASE_SENSITIVE", formatEditSetupBoolean(snapshot.sarDialogOptions.caseSensitive));
+	appendSettingsRecord(source, "SAR_GLOBAL_SEARCH", formatEditSetupBoolean(snapshot.sarDialogOptions.globalSearch));
+	appendSettingsRecord(source, "SAR_RESTRICT_MARKED_BLOCK", formatEditSetupBoolean(snapshot.sarDialogOptions.restrictToMarkedBlock));
+	appendSettingsRecord(source, "SAR_ALL_WINDOWS", formatEditSetupBoolean(snapshot.sarDialogOptions.searchAllWindows));
+	appendSettingsRecord(source, "MULTI_SEARCH_FILESPEC", snapshot.multiSearchDialogOptions.filespec);
+	appendSettingsRecord(source, "MULTI_SEARCH_TEXT", snapshot.multiSearchDialogOptions.searchText);
+	appendSettingsRecord(source, "MULTI_SEARCH_STARTING_PATH", normalizeConfiguredPathInput(snapshot.multiSearchDialogOptions.startingPath));
+	appendSettingsRecord(source, "MULTI_SEARCH_SUBDIRECTORIES", formatEditSetupBoolean(snapshot.multiSearchDialogOptions.searchSubdirectories));
+	appendSettingsRecord(source, "MULTI_SEARCH_CASE_SENSITIVE", formatEditSetupBoolean(snapshot.multiSearchDialogOptions.caseSensitive));
+	appendSettingsRecord(source, "MULTI_SEARCH_REGULAR_EXPRESSIONS", formatEditSetupBoolean(snapshot.multiSearchDialogOptions.regularExpressions));
+	appendSettingsRecord(source, "MULTI_SEARCH_WHOLE_WORDS", formatEditSetupBoolean(snapshot.multiSearchDialogOptions.wholeWords));
+	appendSettingsRecord(source, "MULTI_SEARCH_FILES_IN_MEMORY", formatEditSetupBoolean(snapshot.multiSearchDialogOptions.searchFilesInMemory));
+	appendSettingsRecord(source, "MULTI_SEARCH_RESTRICT_WORKSPACE", formatEditSetupBoolean(snapshot.multiSearchDialogOptions.restrictToWorkspace));
+	appendSettingsRecord(source, "MULTI_SAR_FILESPEC", snapshot.multiSarDialogOptions.filespec);
+	appendSettingsRecord(source, "MULTI_SAR_TEXT", snapshot.multiSarDialogOptions.searchText);
+	appendSettingsRecord(source, "MULTI_SAR_REPLACEMENT", snapshot.multiSarDialogOptions.replacementText);
+	appendSettingsRecord(source, "MULTI_SAR_STARTING_PATH", normalizeConfiguredPathInput(snapshot.multiSarDialogOptions.startingPath));
+	appendSettingsRecord(source, "MULTI_SAR_SUBDIRECTORIES", formatEditSetupBoolean(snapshot.multiSarDialogOptions.searchSubdirectories));
+	appendSettingsRecord(source, "MULTI_SAR_CASE_SENSITIVE", formatEditSetupBoolean(snapshot.multiSarDialogOptions.caseSensitive));
+	appendSettingsRecord(source, "MULTI_SAR_REGULAR_EXPRESSIONS", formatEditSetupBoolean(snapshot.multiSarDialogOptions.regularExpressions));
+	appendSettingsRecord(source, "MULTI_SAR_WHOLE_WORDS", formatEditSetupBoolean(snapshot.multiSarDialogOptions.wholeWords));
+	appendSettingsRecord(source, "MULTI_SAR_FILES_IN_MEMORY", formatEditSetupBoolean(snapshot.multiSarDialogOptions.searchFilesInMemory));
+	appendSettingsRecord(source, "MULTI_SAR_KEEP_FILES_OPEN", formatEditSetupBoolean(snapshot.multiSarDialogOptions.keepFilesOpen));
+	appendSettingsRecord(source, "MULTI_SAR_RESTRICT_WORKSPACE", formatEditSetupBoolean(snapshot.multiSarDialogOptions.restrictToWorkspace));
+	appendSettingsRecord(source, "PDF_EXPORT_PATH", snapshot.pdfExportSettings.outputPath);
+	appendSettingsRecord(source, "PDF_EXPORT_PAGE_SEPARATOR", snapshot.pdfExportSettings.pageSeparatorLiteral);
+	appendSettingsRecord(source, "PDF_EXPORT_FONT_FAMILY", snapshot.pdfExportSettings.fontFamily);
+	appendSettingsRecord(source, "PDF_EXPORT_FONT_SIZE", std::to_string(snapshot.pdfExportSettings.fontSizePoints));
+	appendSettingsRecord(source, "PDF_EXPORT_HEADER_LINE", snapshot.pdfExportSettings.headerLine);
+	appendSettingsRecord(source, "PDF_EXPORT_FOOTER_LINE", snapshot.pdfExportSettings.footerLine);
+	appendSettingsRecord(source, "PDF_EXPORT_TEXT_WIDTH", snapshot.pdfExportSettings.textWidth);
+	appendSettingsRecord(source, "PDF_EXPORT_LEFT_MARGIN_POINTS", snapshot.pdfExportSettings.leftMarginPoints);
+	appendSettingsRecord(source, "PDF_EXPORT_RIGHT_MARGIN_POINTS", snapshot.pdfExportSettings.rightMarginPoints);
+	appendSettingsRecord(source, "PDF_EXPORT_TOP_MARGIN_POINTS", snapshot.pdfExportSettings.topMarginPoints);
+	appendSettingsRecord(source, "PDF_EXPORT_BOTTOM_MARGIN_POINTS", snapshot.pdfExportSettings.bottomMarginPoints);
+	appendSettingsRecord(source, "ACQUIRE_COMMAND", snapshot.acquireSettings.commandLine);
 	appendHistoryRecords(source, "ACQUIRE_COMMAND_HISTORY", snapshot.acquireSettings.commandHistory);
-	source += "MRSETUP('LIVE_LOG_REPORT_MESSAGE_LINE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.liveLogSettings.reportSearchHitsOnMessageLine)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_REPORT_BEEP', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.liveLogSettings.reportSearchHitsWithSystemBeep)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_REPORT_AUDIO', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.liveLogSettings.reportSearchHitsWithAudioSignal)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_SCROLL_DIRECTION', '" + escapeMrmacSingleQuotedLiteral(formatLiveLogScrollDirectionLiteral(snapshot.liveLogSettings.scrollDirection)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_LINE_NUMBERS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.liveLogSettings.showLineNumbers)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_TIMESTAMPS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.liveLogSettings.showTimestamps)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_SYNTAX_HIGHLIGHTING', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.liveLogSettings.syntaxHighlighting)) + "');\n";
-	source += "MRSETUP('LIVE_LOG_AUDIO_URI', '" + escapeMrmacSingleQuotedLiteral(snapshot.liveLogSettings.audioSignalUri) + "');\n";
+	appendSettingsRecord(source, "LIVE_LOG_REPORT_MESSAGE_LINE", formatEditSetupBoolean(snapshot.liveLogSettings.reportSearchHitsOnMessageLine));
+	appendSettingsRecord(source, "LIVE_LOG_REPORT_BEEP", formatEditSetupBoolean(snapshot.liveLogSettings.reportSearchHitsWithSystemBeep));
+	appendSettingsRecord(source, "LIVE_LOG_REPORT_AUDIO", formatEditSetupBoolean(snapshot.liveLogSettings.reportSearchHitsWithAudioSignal));
+	appendSettingsRecord(source, "LIVE_LOG_SCROLL_DIRECTION", formatLiveLogScrollDirectionLiteral(snapshot.liveLogSettings.scrollDirection));
+	appendSettingsRecord(source, "LIVE_LOG_LINE_NUMBERS", formatEditSetupBoolean(snapshot.liveLogSettings.showLineNumbers));
+	appendSettingsRecord(source, "LIVE_LOG_TIMESTAMPS", formatEditSetupBoolean(snapshot.liveLogSettings.showTimestamps));
+	appendSettingsRecord(source, "LIVE_LOG_SYNTAX_HIGHLIGHTING", formatEditSetupBoolean(snapshot.liveLogSettings.syntaxHighlighting));
+	appendSettingsRecord(source, "LIVE_LOG_AUDIO_URI", snapshot.liveLogSettings.audioSignalUri);
 	appendHistoryRecords(source, "LIVE_LOG_JOURNAL_TAG_HISTORY", snapshot.liveLogSettings.journalAppTagHistory);
-	source += "MRSETUP('AUDIO_PLAYER', '" + escapeMrmacSingleQuotedLiteral(snapshot.audioPlayerPath) + "');\n";
-	source += "MRSETUP('VIRTUAL_DESKTOPS', '" + std::to_string(snapshot.virtualDesktops) + "');\n";
-	source += "MRSETUP('CYCLIC_VIRTUAL_DESKTOPS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.cyclicVirtualDesktops)) + "');\n";
-	source += "MRSETUP('CURSOR_BEHAVIOUR', '" + escapeMrmacSingleQuotedLiteral(formatCursorBehaviourLiteral(snapshot.cursorBehaviour)) + "');\n";
-	source += "MRSETUP('COMPILER_ERROR_MESSAGE_PLACEMENT', '" + escapeMrmacSingleQuotedLiteral(formatCompilerErrorMessagePlacementLiteral(snapshot.compilerErrorMessagePlacement)) + "');\n";
-	source += "MRSETUP('API_REFERENCE_PLACEMENT', '" + escapeMrmacSingleQuotedLiteral(formatApiReferencePlacementLiteral(snapshot.apiReferencePlacement)) + "');\n";
-	source += "MRSETUP('SCROLLBAR_VISIBILITY', '" + escapeMrmacSingleQuotedLiteral(formatScrollbarVisibilityLiteral(snapshot.scrollbarVisibility)) + "');\n";
-	source += "MRSETUP('COLOR_OUTPUT_MODE', '" + escapeMrmacSingleQuotedLiteral(formatColorOutputModeLiteral(snapshot.colorOutputMode)) + "');\n";
-	source += "MRSETUP('TRACK_COMPILER_WARNINGS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.trackCompilerWarnings)) + "');\n";
-	source += "MRSETUP('TRACK_COMPILER_NOTES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.trackCompilerNotes)) + "');\n";
-	source += "MRSETUP('UI_INDENT_STYLE', '" + escapeMrmacSingleQuotedLiteral(formatUiIndentStyleLiteral(snapshot.uiIndentStyle)) + "');\n";
-	source += "MRSETUP('CURSOR_POSITION_MARKER', '" + escapeMrmacSingleQuotedLiteral(snapshot.cursorPositionMarker) + "');\n";
-	source += "MRSETUP('WINDOW_COLORTHEME_URI', '" + escapeMrmacSingleQuotedLiteral(normalizeConfiguredPathInput(snapshot.colorThemeFilePath)) + "');\n";
-	source += "MRSETUP('FILE_COMPARE_ORIGINAL_LEADING_GUTTERS', '" + escapeMrmacSingleQuotedLiteral(snapshot.fileCompareOriginalLeadingGutters) + "');\n";
-	source += "MRSETUP('FILE_COMPARE_ORIGINAL_TRAILING_GUTTERS', '" + escapeMrmacSingleQuotedLiteral(snapshot.fileCompareOriginalTrailingGutters) + "');\n";
-	source += "MRSETUP('FILE_COMPARE_COMPARE_LEADING_GUTTERS', '" + escapeMrmacSingleQuotedLiteral(snapshot.fileCompareCompareLeadingGutters) + "');\n";
-	source += "MRSETUP('FILE_COMPARE_COMPARE_TRAILING_GUTTERS', '" + escapeMrmacSingleQuotedLiteral(snapshot.fileCompareCompareTrailingGutters) + "');\n";
-	source += "MRSETUP('FILE_COMPARE_START_CONFIGURATION', '" + escapeMrmacSingleQuotedLiteral(formatFileCompareStartConfigurationLiteral(snapshot.fileCompareStartConfiguration)) + "');\n";
-	source += "MRSETUP('FILE_COMPARE_COMPARE_PANEL_READ_ONLY', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.fileCompareComparePanelReadOnly)) + "');\n";
-	source += "MRSETUP('AUTOSAVE_WORKSPACE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.autosaveWorkspace)) + "');\n";
-	source += "MRSETUP('WORKSPACE_AUTOSAVE_LIMIT', '" + std::to_string(snapshot.workspaceAutosaveLimit) + "');\n";
-	source += "MRSETUP('AUTOLOAD_WORKSPACE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(snapshot.autoloadWorkspace)) + "');\n";
-	source += "MRSETUP('LOG_HANDLING', '" + escapeMrmacSingleQuotedLiteral(formatLogHandlingLiteral(snapshot.logHandling)) + "');\n";
-	source += "MRSETUP('LOGFILE', '" + escapeMrmacSingleQuotedLiteral(snapshot.logFilePath) + "');\n";
+	appendSettingsRecord(source, "AUDIO_PLAYER", snapshot.audioPlayerPath);
+	appendSettingsRecord(source, "VIRTUAL_DESKTOPS", std::to_string(snapshot.virtualDesktops));
+	appendSettingsRecord(source, "CYCLIC_VIRTUAL_DESKTOPS", formatEditSetupBoolean(snapshot.cyclicVirtualDesktops));
+	appendSettingsRecord(source, "CURSOR_BEHAVIOUR", formatCursorBehaviourLiteral(snapshot.cursorBehaviour));
+	appendSettingsRecord(source, "COMPILER_ERROR_MESSAGE_PLACEMENT", formatCompilerErrorMessagePlacementLiteral(snapshot.compilerErrorMessagePlacement));
+	appendSettingsRecord(source, "API_REFERENCE_PLACEMENT", formatApiReferencePlacementLiteral(snapshot.apiReferencePlacement));
+	appendSettingsRecord(source, "SCROLLBAR_VISIBILITY", formatScrollbarVisibilityLiteral(snapshot.scrollbarVisibility));
+	appendSettingsRecord(source, "COLOR_OUTPUT_MODE", formatColorOutputModeLiteral(snapshot.colorOutputMode));
+	appendSettingsRecord(source, "TRACK_COMPILER_WARNINGS", formatEditSetupBoolean(snapshot.trackCompilerWarnings));
+	appendSettingsRecord(source, "TRACK_COMPILER_NOTES", formatEditSetupBoolean(snapshot.trackCompilerNotes));
+	appendSettingsRecord(source, "UI_INDENT_STYLE", formatUiIndentStyleLiteral(snapshot.uiIndentStyle));
+	appendSettingsRecord(source, "CURSOR_POSITION_MARKER", snapshot.cursorPositionMarker);
+	appendSettingsRecord(source, "WINDOW_COLORTHEME_URI", normalizeConfiguredPathInput(snapshot.colorThemeFilePath));
+	appendSettingsRecord(source, "FILE_COMPARE_ORIGINAL_LEADING_GUTTERS", snapshot.fileCompareOriginalLeadingGutters);
+	appendSettingsRecord(source, "FILE_COMPARE_ORIGINAL_TRAILING_GUTTERS", snapshot.fileCompareOriginalTrailingGutters);
+	appendSettingsRecord(source, "FILE_COMPARE_COMPARE_LEADING_GUTTERS", snapshot.fileCompareCompareLeadingGutters);
+	appendSettingsRecord(source, "FILE_COMPARE_COMPARE_TRAILING_GUTTERS", snapshot.fileCompareCompareTrailingGutters);
+	appendSettingsRecord(source, "FILE_COMPARE_START_CONFIGURATION", formatFileCompareStartConfigurationLiteral(snapshot.fileCompareStartConfiguration));
+	appendSettingsRecord(source, "FILE_COMPARE_COMPARE_PANEL_READ_ONLY", formatEditSetupBoolean(snapshot.fileCompareComparePanelReadOnly));
+	appendSettingsRecord(source, "AUTOSAVE_WORKSPACE", formatEditSetupBoolean(snapshot.autosaveWorkspace));
+	appendSettingsRecord(source, "WORKSPACE_AUTOSAVE_LIMIT", std::to_string(snapshot.workspaceAutosaveLimit));
+	appendSettingsRecord(source, "AUTOLOAD_WORKSPACE", formatEditSetupBoolean(snapshot.autoloadWorkspace));
+	appendSettingsRecord(source, "LOG_HANDLING", formatLogHandlingLiteral(snapshot.logHandling));
+	appendSettingsRecord(source, "LOGFILE", snapshot.logFilePath);
 	for (const std::string &autoexecMacro : snapshot.autoexecMacros)
-		source += "MRSETUP('AUTOEXEC_MACRO', '" + escapeMrmacSingleQuotedLiteral(autoexecMacro) + "');\n";
-	source += "MRSETUP('MAX_PATH_HISTORY', '" + std::to_string(snapshot.maxPathHistory) + "');\n";
-	source += "MRSETUP('MAX_FILE_HISTORY', '" + std::to_string(snapshot.maxFileHistory) + "');\n";
-	source += "MRSETUP('MAX_WORKSPACE_HISTORY', '" + std::to_string(snapshot.maxWorkspaceHistory) + "');\n";
+		appendSettingsRecord(source, "AUTOEXEC_MACRO", autoexecMacro);
+	appendSettingsRecord(source, "MAX_PATH_HISTORY", std::to_string(snapshot.maxPathHistory));
+	appendSettingsRecord(source, "MAX_FILE_HISTORY", std::to_string(snapshot.maxFileHistory));
+	appendSettingsRecord(source, "MAX_WORKSPACE_HISTORY", std::to_string(snapshot.maxWorkspaceHistory));
 	for (const MRDialogHistoryScopeSpec &scopeSpec : kDialogHistoryScopeSpecs) {
 		const MRSettingsSnapshot::DialogHistoryState &state = snapshot.dialogHistory[dialogHistoryScopeIndex(scopeSpec.scope)];
 
-		if (!state.lastPath.empty()) source += serializeScopedHistoryRecord(kDialogLastPathKey, scopeSpec.scope, "path", state.lastPath);
+		if (!state.lastPath.empty()) appendScopedHistoryRecord(source, kDialogLastPathKey, scopeSpec.scope, "path", state.lastPath);
 		appendScopedHistoryRecords(source, kDialogPathHistoryKey, scopeSpec.scope, state.pathHistory);
 		appendScopedHistoryRecords(source, kDialogFileHistoryKey, scopeSpec.scope, state.fileHistory);
 	}
 	appendHistoryRecords(source, "MULTI_FILESPEC_HISTORY", snapshot.multiFilespecHistory);
 	appendHistoryRecords(source, "MULTI_PATH_HISTORY", snapshot.multiPathHistory);
-	source += "MRSETUP('DEFAULT_PROFILE_DESCRIPTION', '" + escapeMrmacSingleQuotedLiteral(snapshot.defaultProfileDescription) + "');\n";
-	source += "MRSETUP('PAGE_BREAK', '" + escapeMrmacSingleQuotedLiteral(edit.pageBreak) + "');\n";
-	source += "MRSETUP('WORD_DELIMITERS', '" + escapeMrmacSingleQuotedLiteral(edit.wordDelimiters) + "');\n";
-	source += "MRSETUP('DEFAULT_EXTENSIONS', '" + escapeMrmacSingleQuotedLiteral(edit.defaultExtensions) + "');\n";
-	source += "MRSETUP('TRUNCATE_SPACES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.truncateSpaces)) + "');\n";
-	source += "MRSETUP('EOF_CTRL_Z', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.eofCtrlZ)) + "');\n";
-	source += "MRSETUP('EOF_CR_LF', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.eofCrLf)) + "');\n";
-	source += "MRSETUP('TAB_EXPAND', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.tabExpand)) + "');\n";
-	source += "MRSETUP('DISPLAY_TABS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.displayTabs)) + "');\n";
-	source += "MRSETUP('TAB_SIZE', '" + std::to_string(edit.tabSize) + "');\n";
-	source += "MRSETUP('LEFT_MARGIN', '" + std::to_string(edit.leftMargin) + "');\n";
-	source += "MRSETUP('RIGHT_MARGIN', '" + std::to_string(edit.rightMargin) + "');\n";
-	source += "MRSETUP('FORMAT_RULER', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.formatRuler)) + "');\n";
-	source += "MRSETUP('WORD_WRAP', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.wordWrap)) + "');\n";
-	source += "MRSETUP('INDENT_STYLE', '" + escapeMrmacSingleQuotedLiteral(edit.indentStyle) + "');\n";
-	source += "MRSETUP('CODE_LANGUAGE', '" + escapeMrmacSingleQuotedLiteral(edit.codeLanguage) + "');\n";
-	source += "MRSETUP('CODE_COLORING', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.codeColoring)) + "');\n";
-	source += "MRSETUP('API_REFERENCE', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.apiReference)) + "');\n";
-	source += "MRSETUP('SNIPPETS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.snippets)) + "');\n";
-	source += "MRSETUP('AUTO_PAIR_BRACKETS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.autoPairBrackets)) + "');\n";
-	source += "MRSETUP('FILE_TYPE', '" + escapeMrmacSingleQuotedLiteral(edit.fileType) + "');\n";
-	source += "MRSETUP('BINARY_RECORD_LENGTH', '" + std::to_string(edit.binaryRecordLength) + "');\n";
-	source += "MRSETUP('POST_LOAD_MACRO', '" + escapeMrmacSingleQuotedLiteral(edit.postLoadMacro) + "');\n";
-	source += "MRSETUP('PRE_SAVE_MACRO', '" + escapeMrmacSingleQuotedLiteral(edit.preSaveMacro) + "');\n";
-	source += "MRSETUP('DEFAULT_PATH', '" + escapeMrmacSingleQuotedLiteral(edit.defaultPath) + "');\n";
-	source += "MRSETUP('FORMAT_LINE', '" + escapeMrmacSingleQuotedLiteral(edit.formatLine) + "');\n";
-	source += "MRSETUP('BACKUP_DIRECTORY', '" + escapeMrmacSingleQuotedLiteral(edit.backupDirectory) + "');\n";
-	source += "MRSETUP('BACKUP_EXTENSION', '" + escapeMrmacSingleQuotedLiteral(edit.backupExtension) + "');\n";
-	source += "MRSETUP('BACKUP_METHOD', '" + escapeMrmacSingleQuotedLiteral(edit.backupMethod) + "');\n";
-	source += "MRSETUP('BACKUP_FREQUENCY', '" + escapeMrmacSingleQuotedLiteral(edit.backupFrequency) + "');\n";
-	source += "MRSETUP('AUTOSAVE_INACTIVITY_SECONDS', '" + std::to_string(edit.autosaveInactivitySeconds) + "');\n";
-	source += "MRSETUP('AUTOSAVE_INTERVAL_SECONDS', '" + std::to_string(edit.autosaveIntervalSeconds) + "');\n";
-	source += "MRSETUP('BACKUP_FILES', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.backupFiles)) + "');\n";
-	source += "MRSETUP('SHOW_EOF_MARKER', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.showEofMarker)) + "');\n";
-	source += "MRSETUP('SHOW_EOF_MARKER_EMOJI', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.showEofMarkerEmoji)) + "');\n";
-	source += "MRSETUP('LINE_NUMBERS_POSITION', '" + escapeMrmacSingleQuotedLiteral(edit.lineNumbersPosition) + "');\n";
-	source += "MRSETUP('LINE_NUM_ZERO_FILL', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.lineNumZeroFill)) + "');\n";
-	source += "MRSETUP('MINIMAP_POSITION', '" + escapeMrmacSingleQuotedLiteral(edit.miniMapPosition) + "');\n";
-	source += "MRSETUP('MINIMAP_WIDTH', '" + std::to_string(edit.miniMapWidth) + "');\n";
-	source += "MRSETUP('MINIMAP_MARKER_GLYPH', '" + escapeMrmacSingleQuotedLiteral(edit.miniMapMarkerGlyph) + "');\n";
-	source += "MRSETUP('GUTTERS', '" + escapeMrmacSingleQuotedLiteral(edit.gutters) + "');\n";
-	source += "MRSETUP('PERSISTENT_BLOCKS', '" + escapeMrmacSingleQuotedLiteral(formatEditSetupBoolean(edit.persistentBlocks)) + "');\n";
-	source += "MRSETUP('CODE_FOLDING_POSITION', '" + escapeMrmacSingleQuotedLiteral(edit.codeFoldingPosition) + "');\n";
-	source += "MRSETUP('BLOCK_MOVE', '" + escapeMrmacSingleQuotedLiteral(edit.columnBlockMove) + "');\n";
-	source += "MRSETUP('DEFAULT_MODE', '" + escapeMrmacSingleQuotedLiteral(edit.defaultMode) + "');\n";
-	source += "MRSETUP('CURSOR_STATUS_COLOR', '" + escapeMrmacSingleQuotedLiteral(edit.cursorStatusColor) + "');\n";
+	appendSettingsRecord(source, "DEFAULT_PROFILE_DESCRIPTION", snapshot.defaultProfileDescription);
+	appendSettingsRecord(source, "PAGE_BREAK", edit.pageBreak);
+	appendSettingsRecord(source, "WORD_DELIMITERS", edit.wordDelimiters);
+	appendSettingsRecord(source, "DEFAULT_EXTENSIONS", edit.defaultExtensions);
+	appendSettingsRecord(source, "TRUNCATE_SPACES", formatEditSetupBoolean(edit.truncateSpaces));
+	appendSettingsRecord(source, "EOF_CTRL_Z", formatEditSetupBoolean(edit.eofCtrlZ));
+	appendSettingsRecord(source, "EOF_CR_LF", formatEditSetupBoolean(edit.eofCrLf));
+	appendSettingsRecord(source, "TAB_EXPAND", formatEditSetupBoolean(edit.tabExpand));
+	appendSettingsRecord(source, "DISPLAY_TABS", formatEditSetupBoolean(edit.displayTabs));
+	appendSettingsRecord(source, "TAB_SIZE", std::to_string(edit.tabSize));
+	appendSettingsRecord(source, "LEFT_MARGIN", std::to_string(edit.leftMargin));
+	appendSettingsRecord(source, "RIGHT_MARGIN", std::to_string(edit.rightMargin));
+	appendSettingsRecord(source, "FORMAT_RULER", formatEditSetupBoolean(edit.formatRuler));
+	appendSettingsRecord(source, "WORD_WRAP", formatEditSetupBoolean(edit.wordWrap));
+	appendSettingsRecord(source, "INDENT_STYLE", edit.indentStyle);
+	appendSettingsRecord(source, "CODE_LANGUAGE", edit.codeLanguage);
+	appendSettingsRecord(source, "CODE_COLORING", formatEditSetupBoolean(edit.codeColoring));
+	appendSettingsRecord(source, "API_REFERENCE", formatEditSetupBoolean(edit.apiReference));
+	appendSettingsRecord(source, "SNIPPETS", formatEditSetupBoolean(edit.snippets));
+	appendSettingsRecord(source, "AUTO_PAIR_BRACKETS", formatEditSetupBoolean(edit.autoPairBrackets));
+	appendSettingsRecord(source, "FILE_TYPE", edit.fileType);
+	appendSettingsRecord(source, "BINARY_RECORD_LENGTH", std::to_string(edit.binaryRecordLength));
+	appendSettingsRecord(source, "POST_LOAD_MACRO", edit.postLoadMacro);
+	appendSettingsRecord(source, "PRE_SAVE_MACRO", edit.preSaveMacro);
+	appendSettingsRecord(source, "DEFAULT_PATH", edit.defaultPath);
+	appendSettingsRecord(source, "FORMAT_LINE", edit.formatLine);
+	appendSettingsRecord(source, "BACKUP_DIRECTORY", edit.backupDirectory);
+	appendSettingsRecord(source, "BACKUP_EXTENSION", edit.backupExtension);
+	appendSettingsRecord(source, "BACKUP_METHOD", edit.backupMethod);
+	appendSettingsRecord(source, "BACKUP_FREQUENCY", edit.backupFrequency);
+	appendSettingsRecord(source, "AUTOSAVE_INACTIVITY_SECONDS", std::to_string(edit.autosaveInactivitySeconds));
+	appendSettingsRecord(source, "AUTOSAVE_INTERVAL_SECONDS", std::to_string(edit.autosaveIntervalSeconds));
+	appendSettingsRecord(source, "BACKUP_FILES", formatEditSetupBoolean(edit.backupFiles));
+	appendSettingsRecord(source, "SHOW_EOF_MARKER", formatEditSetupBoolean(edit.showEofMarker));
+	appendSettingsRecord(source, "SHOW_EOF_MARKER_EMOJI", formatEditSetupBoolean(edit.showEofMarkerEmoji));
+	appendSettingsRecord(source, "LINE_NUMBERS_POSITION", edit.lineNumbersPosition);
+	appendSettingsRecord(source, "LINE_NUM_ZERO_FILL", formatEditSetupBoolean(edit.lineNumZeroFill));
+	appendSettingsRecord(source, "MINIMAP_POSITION", edit.miniMapPosition);
+	appendSettingsRecord(source, "MINIMAP_WIDTH", std::to_string(edit.miniMapWidth));
+	appendSettingsRecord(source, "MINIMAP_MARKER_GLYPH", edit.miniMapMarkerGlyph);
+	appendSettingsRecord(source, "GUTTERS", edit.gutters);
+	appendSettingsRecord(source, "PERSISTENT_BLOCKS", formatEditSetupBoolean(edit.persistentBlocks));
+	appendSettingsRecord(source, "CODE_FOLDING_POSITION", edit.codeFoldingPosition);
+	appendSettingsRecord(source, "BLOCK_MOVE", edit.columnBlockMove);
+	appendSettingsRecord(source, "DEFAULT_MODE", edit.defaultMode);
+	appendSettingsRecord(source, "CURSOR_STATUS_COLOR", edit.cursorStatusColor);
 
 	for (const MRCompilerProfile &profile : snapshot.compilerProfiles) {
-		source += "MRCOMPILERPROFILE('DEFINE', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', '" + escapeMrmacSingleQuotedLiteral(profile.name) + "', '" + escapeMrmacSingleQuotedLiteral(profile.toolchain) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'EXECUTABLE', '" + escapeMrmacSingleQuotedLiteral(profile.executablePath) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'VERSION', '" + escapeMrmacSingleQuotedLiteral(profile.versionText) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'TARGET', '" + escapeMrmacSingleQuotedLiteral(profile.targetTriple) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'FLAGS', '" + escapeMrmacSingleQuotedLiteral(profile.buildFlags) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'PRE_BUILD_COMMAND', '" + escapeMrmacSingleQuotedLiteral(profile.preBuildCommand) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'BUILD_SUCCEEDED_COMMAND', '" + escapeMrmacSingleQuotedLiteral(profile.buildSucceededCommand) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'BUILD_FAILED_COMMAND', '" + escapeMrmacSingleQuotedLiteral(profile.buildFailedCommand) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'PRE_BUILD_MACRO', '" + escapeMrmacSingleQuotedLiteral(profile.preBuildMacro) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'POST_BUILD_MACRO', '" + escapeMrmacSingleQuotedLiteral(profile.postBuildMacro) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'INCLUDES', '" + escapeMrmacSingleQuotedLiteral(normalizeCompilerProfilePathList(profile.includePaths)) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'LIBRARIES', '" + escapeMrmacSingleQuotedLiteral(normalizeCompilerProfilePathList(profile.libraryPaths)) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'RUNTIME', '" + escapeMrmacSingleQuotedLiteral(normalizeCompilerProfilePathList(profile.runtimePaths)) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'SUCCESS_AUDIO_URI', '" + escapeMrmacSingleQuotedLiteral(profile.buildSuccessAudioUri) + "');\n";
-		source += "MRCOMPILERPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'FAILURE_AUDIO_URI', '" + escapeMrmacSingleQuotedLiteral(profile.buildFailureAudioUri) + "');\n";
+		std::string id;
+		appendEscapedLiteral(id, profile.id);
+		source += "MRCOMPILERPROFILE('DEFINE', '";
+		source += id;
+		source += "', '";
+		appendEscapedLiteral(source, profile.name);
+		source += "', '";
+		appendEscapedLiteral(source, profile.toolchain);
+		source += "');\n";
+		const std::string prefix = "MRCOMPILERPROFILE('SET', '" + id + "', '";
+		appendSettingsRecord(source, "EXECUTABLE", profile.executablePath, prefix);
+		appendSettingsRecord(source, "VERSION", profile.versionText, prefix);
+		appendSettingsRecord(source, "TARGET", profile.targetTriple, prefix);
+		appendSettingsRecord(source, "FLAGS", profile.buildFlags, prefix);
+		appendSettingsRecord(source, "PRE_BUILD_COMMAND", profile.preBuildCommand, prefix);
+		appendSettingsRecord(source, "BUILD_SUCCEEDED_COMMAND", profile.buildSucceededCommand, prefix);
+		appendSettingsRecord(source, "BUILD_FAILED_COMMAND", profile.buildFailedCommand, prefix);
+		appendSettingsRecord(source, "PRE_BUILD_MACRO", profile.preBuildMacro, prefix);
+		appendSettingsRecord(source, "POST_BUILD_MACRO", profile.postBuildMacro, prefix);
+		appendSettingsRecord(source, "INCLUDES", normalizeCompilerProfilePathList(profile.includePaths), prefix);
+		appendSettingsRecord(source, "LIBRARIES", normalizeCompilerProfilePathList(profile.libraryPaths), prefix);
+		appendSettingsRecord(source, "RUNTIME", normalizeCompilerProfilePathList(profile.runtimePaths), prefix);
+		appendSettingsRecord(source, "SUCCESS_AUDIO_URI", profile.buildSuccessAudioUri, prefix);
+		appendSettingsRecord(source, "FAILURE_AUDIO_URI", profile.buildFailureAudioUri, prefix);
 	}
 
 	for (const auto &profile : snapshot.editProfiles) {
-		source += "MRFEPROFILE('DEFINE', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', '" + escapeMrmacSingleQuotedLiteral(profile.name) + "', '');\n";
-		for (const std::string &ext : profile.extensions)
-			source += "MRFEPROFILE('EXT', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', '" + escapeMrmacSingleQuotedLiteral(ext) + "', '');\n";
-		if (!profile.windowColorThemeUri.empty()) source += "MRFEPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', '" + std::string(kWindowColorThemeProfileKey) + "', '" + escapeMrmacSingleQuotedLiteral(profile.windowColorThemeUri) + "');\n";
-		if (!profile.compilerProfileId.empty()) source += "MRFEPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', 'COMPILER_PROFILE', '" + escapeMrmacSingleQuotedLiteral(profile.compilerProfileId) + "');\n";
+		std::string id;
+		appendEscapedLiteral(id, profile.id);
+		source += "MRFEPROFILE('DEFINE', '";
+		source += id;
+		source += "', '";
+		appendEscapedLiteral(source, profile.name);
+		source += "', '');\n";
+		for (const std::string &ext : profile.extensions) {
+			source += "MRFEPROFILE('EXT', '";
+			source += id;
+			source += "', '";
+			appendEscapedLiteral(source, ext);
+			source += "', '');\n";
+		}
+		const std::string prefix = "MRFEPROFILE('SET', '" + id + "', '";
+		if (!profile.windowColorThemeUri.empty()) appendSettingsRecord(source, kWindowColorThemeProfileKey, profile.windowColorThemeUri, prefix);
+		if (!profile.compilerProfileId.empty()) appendSettingsRecord(source, "COMPILER_PROFILE", profile.compilerProfileId, prefix);
 		for (std::size_t i = 0; i < descriptorCount; ++i)
-			if (descriptors[i].profileSupported && (profile.overrides.mask & descriptors[i].overrideBit) != 0) {
-				std::string value = editSetupValueLiteral(profile.overrides.values, descriptors[i].key);
-
-				source += "MRFEPROFILE('SET', '" + escapeMrmacSingleQuotedLiteral(profile.id) + "', '" + descriptors[i].key + "', '" + escapeMrmacSingleQuotedLiteral(value) + "');\n";
-			}
+			if (descriptors[i].profileSupported && (profile.overrides.mask & descriptors[i].overrideBit) != 0)
+				appendSettingsRecord(source, descriptors[i].key, editSetupValueLiteral(profile.overrides.values, descriptors[i]), prefix);
 	}
 	source += "END_MACRO;\n";
 	return source;

@@ -13,12 +13,13 @@
 #include <algorithm>
 #include <cstdlib>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace mr::settings_assignment;
 
-bool applySettingsSnapshotAssignment(MRSettingsSnapshot &snapshot, const std::string &key, const std::string &value, std::string *errorMessage) {
-	switch (classifySettingsKey(key)) {
+bool applySettingsSnapshotAssignment(MRSettingsSnapshot &snapshot, MRSettingsKeyClass keyClass, const std::string &key, const std::string &value, std::string *errorMessage) {
+	switch (keyClass) {
 		case MRSettingsKeyClass::Unknown:
 			return setError(errorMessage, "Unsupported MRSETUP key.");
 		case MRSettingsKeyClass::Version:
@@ -607,7 +608,7 @@ bool applySettingsSnapshotAssignment(MRSettingsSnapshot &snapshot, const std::st
 			break;
 		}
 		case MRSettingsKeyClass::Edit:
-			return applyEditSetupValueInternal(snapshot.editSettings, key, value, errorMessage);
+			return applyEditSetupValueInternal(snapshot.editSettings, editSettingDescriptorByKeyInternal(key), value, errorMessage);
 		case MRSettingsKeyClass::ColorInline:
 			return setError(errorMessage, "Inline color settings are not supported in settings.mrmac.");
 	}
@@ -622,8 +623,9 @@ bool applySettingsSnapshotEditExtensionProfileDirective(MRSettingsSnapshot &snap
 
 	if (op.empty()) return setError(errorMessage, "MRFEPROFILE operation may not be empty.");
 	if (id.empty()) return setError(errorMessage, "MRFEPROFILE profile id may not be empty.");
+	const std::string lookup = profileIdLookupKey(id);
 	for (std::size_t i = 0; i < profiles.size(); ++i)
-		if (profileIdLookupKey(profiles[i].id) == profileIdLookupKey(id)) {
+		if (profileIdLookupKey(profiles[i].id) == lookup) {
 			profile = &profiles[i];
 			break;
 		}
@@ -637,32 +639,32 @@ bool applySettingsSnapshotEditExtensionProfileDirective(MRSettingsSnapshot &snap
 		created.id = id;
 		created.name = name;
 		created.overrides.values = resolveEditSetupDefaults();
-		profiles.push_back(created);
-		return setSnapshotEditProfiles(snapshot, profiles, errorMessage);
+		profiles.push_back(std::move(created));
+		return setSnapshotEditProfiles(snapshot, std::move(profiles), errorMessage);
 	}
 	if (profile == nullptr) return setError(errorMessage, "Unknown extension profile id: " + id);
 	if (op == "EXT") {
 		profile->extensions.push_back(arg3);
-		return setSnapshotEditProfiles(snapshot, profiles, errorMessage);
+		return setSnapshotEditProfiles(snapshot, std::move(profiles), errorMessage);
 	}
 	if (op == "SET") {
 		if (upperAscii(trimAscii(arg3)) == kWindowColorThemeProfileKey) {
 			std::string normalizedTheme = canonicalWindowColorThemeUri(arg4);
 			if (!normalizedTheme.empty() && !validateColorThemeFilePath(normalizedTheme, errorMessage)) return false;
 			profile->windowColorThemeUri = normalizedTheme;
-			return setSnapshotEditProfiles(snapshot, profiles, errorMessage);
+			return setSnapshotEditProfiles(snapshot, std::move(profiles), errorMessage);
 		}
 		if (upperAscii(trimAscii(arg3)) == "COMPILER_PROFILE") {
 			profile->compilerProfileId = canonicalCompilerProfileId(arg4);
-			return setSnapshotEditProfiles(snapshot, profiles, errorMessage);
+			return setSnapshotEditProfiles(snapshot, std::move(profiles), errorMessage);
 		}
 		const MREditSettingDescriptor *descriptor = editSettingDescriptorByKeyInternal(arg3);
 
 		if (descriptor == nullptr) return setError(errorMessage, "Unknown edit setting key for extension profile.");
 		if (!descriptor->profileSupported) return setError(errorMessage, std::string("Setting is global-only and cannot be overridden: ") + descriptor->key);
-		if (!applyEditSetupValueInternal(profile->overrides.values, descriptor->key, arg4, errorMessage)) return false;
+		if (!applyEditSetupValueInternal(profile->overrides.values, descriptor, arg4, errorMessage)) return false;
 		profile->overrides.mask |= descriptor->overrideBit;
-		return setSnapshotEditProfiles(snapshot, profiles, errorMessage);
+		return setSnapshotEditProfiles(snapshot, std::move(profiles), errorMessage);
 	}
 	return setError(errorMessage, "MRFEPROFILE supports operations DEFINE, EXT and SET.");
 }

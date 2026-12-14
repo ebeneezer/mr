@@ -11,11 +11,13 @@
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <set>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <sys/wait.h>
 #include <unistd.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -530,6 +532,14 @@ std::string normalizeToolchain(const std::string &value) {
 	return upper;
 }
 
+bool validateCompilerProfileIdentity(const std::string &id, const std::string &name, const std::string &toolchain, std::string *errorMessage) {
+	if (id.empty()) return setError(errorMessage, "Compiler profile id may not be empty.");
+	if (name.empty()) return setError(errorMessage, "Compiler profile name may not be empty.");
+	if (toolchain.empty()) return setError(errorMessage, "Compiler profile toolchain may not be empty.");
+	if (toolchain != "GCC" && toolchain != "CLANG" && toolchain != "GCC_C" && toolchain != "CLANG_C" && toolchain != "RUST" && toolchain != "GO" && toolchain != "FPC" && toolchain != "SWIFT" && toolchain != "FREEBASIC" && toolchain != "QB64PE" && toolchain != "GAMBAS" && toolchain != "LATEXMK" && toolchain != "LATEX" && toolchain != "CUSTOM") return setError(errorMessage, "Unsupported compiler profile toolchain.");
+	if (errorMessage != nullptr) errorMessage->clear();
+	return true;
+}
 } // namespace
 
 std::string normalizeCompilerProfilePathList(const std::vector<std::string> &paths) {
@@ -606,21 +616,17 @@ bool normalizeCompilerProfileInPlace(MRCompilerProfile &profile, std::string *er
 	profile.buildSuccessAudioUri = normalizeConfiguredPathInput(profile.buildSuccessAudioUri);
 	profile.buildFailureAudioUri = normalizeConfiguredPathInput(profile.buildFailureAudioUri);
 
-	if (profile.id.empty()) return setError(errorMessage, "Compiler profile id may not be empty.");
-	if (profile.name.empty()) return setError(errorMessage, "Compiler profile name may not be empty.");
-	if (profile.toolchain.empty()) return setError(errorMessage, "Compiler profile toolchain may not be empty.");
-	if (profile.toolchain != "GCC" && profile.toolchain != "CLANG" && profile.toolchain != "GCC_C" && profile.toolchain != "CLANG_C" && profile.toolchain != "RUST" && profile.toolchain != "GO" && profile.toolchain != "FPC" && profile.toolchain != "SWIFT" && profile.toolchain != "FREEBASIC" && profile.toolchain != "QB64PE" && profile.toolchain != "GAMBAS" && profile.toolchain != "LATEXMK" && profile.toolchain != "LATEX" && profile.toolchain != "CUSTOM") return setError(errorMessage, "Unsupported compiler profile toolchain.");
-	if (errorMessage != nullptr) errorMessage->clear();
-	return true;
+	return validateCompilerProfileIdentity(profile.id, profile.name, profile.toolchain, errorMessage);
 }
 
 bool validateCompilerProfiles(const std::vector<MRCompilerProfile> &profiles, std::string *errorMessage) {
-	std::vector<std::string> ids;
-
-	for (MRCompilerProfile profile : profiles) {
-		if (!normalizeCompilerProfileInPlace(profile, errorMessage)) return false;
-		if (std::find(ids.begin(), ids.end(), profile.id) != ids.end()) return setError(errorMessage, "Duplicate compiler profile id: " + profile.id);
-		ids.push_back(profile.id);
+	// Only the canonical identity fields participate in validation. The
+	// directive already normalizes the full profile it changes.
+	std::set<std::string> ids;
+	for (const MRCompilerProfile &profile : profiles) {
+		const std::string id = canonicalCompilerProfileId(profile.id);
+		if (!validateCompilerProfileIdentity(id, canonicalCompilerProfileName(profile.name), normalizeToolchain(profile.toolchain), errorMessage)) return false;
+		if (!ids.insert(id).second) return setError(errorMessage, "Duplicate compiler profile id: " + id);
 	}
 	if (errorMessage != nullptr) errorMessage->clear();
 	return true;
@@ -646,7 +652,7 @@ bool applyCompilerProfileDirectiveToVector(std::vector<MRCompilerProfile> &profi
 		created.name = canonicalCompilerProfileName(arg3);
 		created.toolchain = arg4;
 		if (!normalizeCompilerProfileInPlace(created, errorMessage)) return false;
-		profiles.push_back(created);
+		profiles.push_back(std::move(created));
 		if (!validateCompilerProfiles(profiles, errorMessage)) {
 			profiles.pop_back();
 			return false;
@@ -695,7 +701,7 @@ bool applyCompilerProfileDirectiveToVector(std::vector<MRCompilerProfile> &profi
 		else
 			return setError(errorMessage, "Unknown compiler profile setting key.");
 		if (!normalizeCompilerProfileInPlace(*profile, errorMessage) || !validateCompilerProfiles(profiles, errorMessage)) {
-			*profile = previous;
+			*profile = std::move(previous);
 			return false;
 		}
 		if (changed != nullptr) *changed = previous != *profile;

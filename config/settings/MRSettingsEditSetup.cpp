@@ -572,8 +572,7 @@ bool normalizeEditExtensionSelectorsInPlace(std::vector<std::string> &selectors,
 	return true;
 }
 
-bool applyEditSetupValueInternal(MREditSetupSettings &current, const std::string &keyName, const std::string &value, std::string *errorMessage) {
-	const MREditSettingDescriptor *descriptor = editSettingDescriptorByKeyInternal(keyName);
+bool applyEditSetupValueInternal(MREditSetupSettings &current, const MREditSettingDescriptor *descriptor, const std::string &value, std::string *errorMessage) {
 	std::string normalized;
 
 	if (descriptor == nullptr) return setError(errorMessage, "Unknown edit setting key.");
@@ -780,11 +779,8 @@ bool applyEditSetupValueInternal(MREditSetupSettings &current, const std::string
 	return true;
 }
 
-std::string editSetupValueLiteral(const MREditSetupSettings &settings, const char *key) {
-	const MREditSettingDescriptor *descriptor = key != nullptr ? editSettingDescriptorByKeyInternal(key) : nullptr;
-
-	if (descriptor == nullptr) return std::string();
-	switch (descriptor->overrideBit) {
+std::string editSetupValueLiteral(const MREditSetupSettings &settings, const MREditSettingDescriptor &descriptor) {
+	switch (descriptor.overrideBit) {
 		case kOvPageBreak: return settings.pageBreak;
 		case kOvWordDelimiters: return settings.wordDelimiters;
 		case kOvDefaultExtensions: return settings.defaultExtensions;
@@ -947,7 +943,7 @@ bool setConfiguredEditSetupSettings(const MREditSetupSettings &settings, std::st
 bool applyConfiguredEditSetupValue(const std::string &key, const std::string &value, std::string *errorMessage) {
 	MREditSetupSettings current = configuredEditSetupSettings();
 
-	if (!applyEditSetupValueInternal(current, key, value, errorMessage)) return false;
+	if (!applyEditSetupValueInternal(current, editSettingDescriptorByKeyInternal(key), value, errorMessage)) return false;
 	return setConfiguredEditSetupSettings(current, errorMessage);
 }
 

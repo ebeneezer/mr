@@ -4,7 +4,6 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <set>
 #include <utility>
 
 std::string unescapeMrmacSingleQuotedLiteral(const std::string &value) {
@@ -58,17 +57,13 @@ bool parseSettingsQuotedLiteral(std::string_view source, std::size_t &pos, std::
 	if (pos >= source.size() || source[pos] != '\'') return false;
 	++pos;
 	while (pos < source.size()) {
-		const char ch = source[pos++];
-
-		if (ch == '\'') {
-			if (pos < source.size() && source[pos] == '\'') {
-				value.push_back('\'');
-				++pos;
-				continue;
-			}
-			return true;
-		}
-		value.push_back(ch);
+		const std::size_t quote = source.find('\'', pos);
+		if (quote == std::string_view::npos) return false;
+		value.append(source.substr(pos, quote - pos));
+		pos = quote + 1;
+		if (pos == source.size() || source[pos] != '\'') return true;
+		value.push_back('\'');
+		++pos;
 	}
 	return false;
 }
@@ -103,32 +98,33 @@ MRParsedSettingsDocument parseSettingsDocument(std::string_view source, bool acc
 	std::array<std::string, 4> args;
 
 	for (std::size_t pos = 0; pos < source.size(); ++pos) {
+		if (source[pos] != 'M' && source[pos] != 'm') continue;
 		std::size_t endPos = pos;
 
 		if (parseSettingsDirectiveAt(source, pos, "MRSETUP", 2, args, endPos)) {
 			MRParsedSettingsAssignment assignment;
 			assignment.key = upperAscii(trimAscii(args[0]));
-			assignment.value = args[1];
+			assignment.value = std::move(args[1]);
 			document.assignments.push_back(std::move(assignment));
 			pos = endPos - 1;
 			continue;
 		}
 		if (parseSettingsDirectiveAt(source, pos, "MRFEPROFILE", 4, args, endPos) || (acceptLegacyFeProfileToken && parseSettingsDirectiveAt(source, pos, "MREDITPROFILE", 4, args, endPos))) {
 			MRParsedEditProfileDirective directive;
-			directive.operation = args[0];
-			directive.profileId = args[1];
-			directive.arg3 = args[2];
-			directive.arg4 = args[3];
+			directive.operation = std::move(args[0]);
+			directive.profileId = std::move(args[1]);
+			directive.arg3 = std::move(args[2]);
+			directive.arg4 = std::move(args[3]);
 			document.profileDirectives.push_back(std::move(directive));
 			pos = endPos - 1;
 			continue;
 		}
 		if (parseSettingsDirectiveAt(source, pos, "MRCOMPILERPROFILE", 4, args, endPos)) {
 			MRParsedCompilerProfileDirective directive;
-			directive.operation = args[0];
-			directive.profileId = args[1];
-			directive.arg3 = args[2];
-			directive.arg4 = args[3];
+			directive.operation = std::move(args[0]);
+			directive.profileId = std::move(args[1]);
+			directive.arg3 = std::move(args[2]);
+			directive.arg4 = std::move(args[3]);
 			document.compilerProfileDirectives.push_back(std::move(directive));
 			pos = endPos - 1;
 		}
@@ -141,6 +137,7 @@ std::size_t countLegacyFeProfileDirectives(std::string_view source) {
 	std::size_t count = 0;
 
 	for (std::size_t pos = 0; pos < source.size(); ++pos) {
+		if (source[pos] != 'M' && source[pos] != 'm') continue;
 		std::size_t endPos = pos;
 
 		if (!parseSettingsDirectiveAt(source, pos, "MREDITPROFILE", 4, args, endPos)) continue;
@@ -148,6 +145,41 @@ std::size_t countLegacyFeProfileDirectives(std::string_view source) {
 		pos = endPos - 1;
 	}
 	return count;
+}
+
+void preserveWorkspaceRecords(std::string &canonicalSource, std::string_view previousSource) {
+	// WORKSPACE is external to the canonical model. Preserve the original
+	// escaped bytes, including doubled quotes, in their original order.
+	std::string lines;
+	constexpr std::string_view command = "MRSETUP";
+	constexpr std::string_view key = "'WORKSPACE'";
+	constexpr std::string_view spaces = " \t\r\n\v\f";
+	for (std::size_t i = 0; i < previousSource.size(); ++i) {
+		if (previousSource[i] != 'M' && previousSource[i] != 'm') continue;
+		if (!asciiEqualAt(previousSource, i, command)) continue;
+		std::size_t pos = previousSource.find_first_not_of(spaces, i + command.size());
+		if (pos == std::string_view::npos || previousSource[pos] != '(') continue;
+		pos = previousSource.find_first_not_of(spaces, pos + 1);
+		if (pos == std::string_view::npos || !asciiEqualAt(previousSource, pos, key)) continue;
+		pos = previousSource.find_first_not_of(spaces, pos + key.size());
+		if (pos == std::string_view::npos || previousSource[pos] != ',') continue;
+		pos = previousSource.find_first_not_of(spaces, pos + 1);
+		if (pos == std::string_view::npos || previousSource[pos] != '\'') continue;
+		const std::size_t start = pos + 1;
+		std::size_t quote = previousSource.find('\'', start);
+		while (quote < previousSource.size() - 1 && previousSource[quote + 1] == '\'')
+			quote = previousSource.find('\'', quote + 2);
+		if (quote == std::string_view::npos) continue;
+		pos = previousSource.find_first_not_of(spaces, quote + 1);
+		if (pos == std::string_view::npos || previousSource[pos] != ')') continue;
+		lines += "MRSETUP('WORKSPACE', '";
+		lines.append(previousSource.substr(start, quote - start));
+		lines += "');\n";
+		i = pos;
+	}
+	if (lines.empty()) return;
+	const std::size_t endMacro = canonicalSource.rfind("END_MACRO;");
+	if (endMacro != std::string::npos) canonicalSource.insert(endMacro, lines);
 }
 
 MRFlattenedSettingsDocument flattenSettingsDocument(const MRParsedSettingsDocument &document) {
@@ -178,9 +210,7 @@ MRFlattenedSettingsDocument flattenSettingsDocument(const MRParsedSettingsDocume
 		const std::string op = upperAscii(trimAscii(directive.operation));
 		const std::string profileId = trimAscii(directive.profileId);
 		MRFlattenedEditProfile &profile = flattened.profiles[profileId];
-		const std::string key = upperAscii(trimAscii(directive.arg3));
 
-		profile.id = profileId;
 		if (op == "DEFINE") {
 			profile.name = trimAscii(directive.arg3);
 			if (profile.name.empty()) profile.name = trimAscii(directive.arg4);
@@ -188,28 +218,31 @@ MRFlattenedSettingsDocument flattenSettingsDocument(const MRParsedSettingsDocume
 		} else if (op == "EXT") {
 			profile.extensions.push_back(normalizeEditExtensionSelector(directive.arg3));
 		} else if (op == "SET")
-			profile.settings[key] = directive.arg4;
+			profile.settings[upperAscii(trimAscii(directive.arg3))] = directive.arg4;
 	}
 
 	for (auto &entry : flattened.profiles) {
 		auto &extensions = entry.second.extensions;
 		std::sort(extensions.begin(), extensions.end());
 		extensions.erase(std::unique(extensions.begin(), extensions.end()), extensions.end());
+		// Explicit SET records take precedence over the derived fields.
+		entry.second.settings.try_emplace("PROFILE_NAME", std::move(entry.second.name));
+		if (!extensions.empty()) entry.second.settings.try_emplace("EXTENSIONS", joinStrings(extensions, ", "));
 	}
 	for (const MRParsedCompilerProfileDirective &directive : document.compilerProfileDirectives) {
 		const std::string op = upperAscii(trimAscii(directive.operation));
 		const std::string profileId = trimAscii(directive.profileId);
 		MRFlattenedEditProfile &profile = flattened.compilerProfiles[profileId];
-		const std::string key = upperAscii(trimAscii(directive.arg3));
 
-		profile.id = profileId;
 		if (op == "DEFINE") {
 			profile.name = trimAscii(directive.arg3);
 			profile.settings["TOOLCHAIN"] = directive.arg4;
 		} else if (op == "SET")
-			profile.settings[key] = directive.arg4;
+			profile.settings[upperAscii(trimAscii(directive.arg3))] = directive.arg4;
 	}
 
+	for (auto &entry : flattened.compilerProfiles)
+		entry.second.settings.try_emplace("PROFILE_NAME", std::move(entry.second.name));
 	return flattened;
 }
 
@@ -225,84 +258,48 @@ void appendChange(std::vector<MRSettingsChangeEntry> &changes, MRSettingsChangeE
 }
 
 void diffFlatMap(const std::string &scope, const std::map<std::string, std::string> &beforeMap, const std::map<std::string, std::string> &afterMap, std::vector<MRSettingsChangeEntry> &changes) {
-	std::set<std::string> keys;
-
-	for (const auto &entry : beforeMap)
-		keys.insert(entry.first);
-	for (const auto &entry : afterMap)
-		keys.insert(entry.first);
-
-	for (const std::string &key : keys) {
-		auto beforeIt = beforeMap.find(key);
-		auto afterIt = afterMap.find(key);
-
-		if (beforeIt == beforeMap.end()) {
-			appendChange(changes, MRSettingsChangeEntry::Kind::Added, scope, key, std::string(), afterIt->second);
-			continue;
+	auto before = beforeMap.begin();
+	auto after = afterMap.begin();
+	while (before != beforeMap.end() || after != afterMap.end()) {
+		if (after == afterMap.end() || (before != beforeMap.end() && before->first < after->first)) {
+			appendChange(changes, MRSettingsChangeEntry::Kind::Removed, scope, before->first, before->second, {});
+			++before;
+		} else if (before == beforeMap.end() || after->first < before->first) {
+			appendChange(changes, MRSettingsChangeEntry::Kind::Added, scope, after->first, {}, after->second);
+			++after;
+		} else {
+			if (before->second != after->second) appendChange(changes, MRSettingsChangeEntry::Kind::Changed, scope, before->first, before->second, after->second);
+			++before;
+			++after;
 		}
-		if (afterIt == afterMap.end()) {
-			appendChange(changes, MRSettingsChangeEntry::Kind::Removed, scope, key, beforeIt->second, std::string());
-			continue;
-		}
-		if (beforeIt->second != afterIt->second) appendChange(changes, MRSettingsChangeEntry::Kind::Changed, scope, key, beforeIt->second, afterIt->second);
 	}
 }
 
+namespace {
+void diffProfiles(const char *scope, const std::map<std::string, MRFlattenedEditProfile> &before, const std::map<std::string, MRFlattenedEditProfile> &after, std::vector<MRSettingsChangeEntry> &changes) {
+	const std::map<std::string, std::string> empty;
+	auto left = before.begin();
+	auto right = after.begin();
+	while (left != before.end() || right != after.end()) {
+		if (right == after.end() || (left != before.end() && left->first < right->first)) {
+			diffFlatMap(scope + left->first + "'", left->second.settings, empty, changes);
+			++left;
+		} else if (left == before.end() || right->first < left->first) {
+			diffFlatMap(scope + right->first + "'", empty, right->second.settings, changes);
+			++right;
+		} else {
+			diffFlatMap(scope + left->first + "'", left->second.settings, right->second.settings, changes);
+			++left;
+			++right;
+		}
+	}
+}
+} // namespace
+
 void diffFlattenedDocuments(const MRFlattenedSettingsDocument &before, const MRFlattenedSettingsDocument &after, std::vector<MRSettingsChangeEntry> &changes) {
 	diffFlatMap("settings", before.globals, after.globals, changes);
-
-	std::set<std::string> profileIds;
-	for (const auto &entry : before.profiles)
-		profileIds.insert(entry.first);
-	for (const auto &entry : after.profiles)
-		profileIds.insert(entry.first);
-
-	for (const std::string &profileId : profileIds) {
-		auto beforeIt = before.profiles.find(profileId);
-		auto afterIt = after.profiles.find(profileId);
-		const std::string scope = "fe-profile '" + profileId + "'";
-		std::map<std::string, std::string> beforeMap;
-		std::map<std::string, std::string> afterMap;
-
-		if (beforeIt != before.profiles.end()) {
-			beforeMap["PROFILE_NAME"] = beforeIt->second.name;
-			if (!beforeIt->second.extensions.empty()) beforeMap["EXTENSIONS"] = joinStrings(beforeIt->second.extensions, ", ");
-			for (const auto &entry : beforeIt->second.settings)
-				beforeMap[entry.first] = entry.second;
-		}
-		if (afterIt != after.profiles.end()) {
-			afterMap["PROFILE_NAME"] = afterIt->second.name;
-			if (!afterIt->second.extensions.empty()) afterMap["EXTENSIONS"] = joinStrings(afterIt->second.extensions, ", ");
-			for (const auto &entry : afterIt->second.settings)
-				afterMap[entry.first] = entry.second;
-		}
-		diffFlatMap(scope, beforeMap, afterMap, changes);
-	}
-
-	profileIds.clear();
-	for (const auto &entry : before.compilerProfiles)
-		profileIds.insert(entry.first);
-	for (const auto &entry : after.compilerProfiles)
-		profileIds.insert(entry.first);
-	for (const std::string &profileId : profileIds) {
-		auto beforeIt = before.compilerProfiles.find(profileId);
-		auto afterIt = after.compilerProfiles.find(profileId);
-		const std::string scope = "compiler-profile '" + profileId + "'";
-		std::map<std::string, std::string> beforeMap;
-		std::map<std::string, std::string> afterMap;
-
-		if (beforeIt != before.compilerProfiles.end()) {
-			beforeMap["PROFILE_NAME"] = beforeIt->second.name;
-			for (const auto &entry : beforeIt->second.settings)
-				beforeMap[entry.first] = entry.second;
-		}
-		if (afterIt != after.compilerProfiles.end()) {
-			afterMap["PROFILE_NAME"] = afterIt->second.name;
-			for (const auto &entry : afterIt->second.settings)
-				afterMap[entry.first] = entry.second;
-		}
-		diffFlatMap(scope, beforeMap, afterMap, changes);
-	}
+	diffProfiles("fe-profile '", before.profiles, after.profiles, changes);
+	diffProfiles("compiler-profile '", before.compilerProfiles, after.compilerProfiles, changes);
 }
 
 void markFlag(MRSettingsLoadReport &report, MRSettingsLoadReport::Flag flag) {

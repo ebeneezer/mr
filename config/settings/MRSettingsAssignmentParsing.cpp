@@ -11,6 +11,7 @@
 #include "MRSettingsThemesProfiles.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cstdlib>
 #include <map>
@@ -680,22 +681,38 @@ bool parseActiveKeymapProfileRecord(const std::string &value, std::string &activ
 
 using namespace mr::settings_assignment;
 
-MRSettingsKeyClass classifySettingsKey(std::string_view key) {
-	std::string upper = upperAscii(trimAscii(key));
+MRSettingsKeyClass classifySettingsKey(std::string_view key, bool &serialized) {
+	// The descriptor order defines the order of missing keys in the load report.
+	static const auto byKey = [] {
+		std::array<const MRSettingsKeyDescriptor *, std::size(kFixedSettingsKeyDescriptors)> order{};
+		for (std::size_t i = 0; i < order.size(); ++i)
+			order[i] = &kFixedSettingsKeyDescriptors[i];
+		std::sort(order.begin(), order.end(), [](const MRSettingsKeyDescriptor *left, const MRSettingsKeyDescriptor *right) {
+			return std::string_view(left->key) < right->key;
+		});
+		return order;
+	}();
+	const std::string upper = upperAscii(trimAscii(key));
+	const auto found = std::lower_bound(byKey.begin(), byKey.end(), upper, [](const MRSettingsKeyDescriptor *entry, std::string_view name) {
+		return entry->key < name;
+	});
+	if (found != byKey.end() && upper == (*found)->key) {
+		serialized = (*found)->serialized;
+		return (*found)->keyClass;
+	}
+	serialized = !upper.empty() && editSettingDescriptorByKeyInternal(upper) != nullptr;
+	return serialized ? MRSettingsKeyClass::Edit : MRSettingsKeyClass::Unknown;
+}
 
-	if (upper.empty()) return MRSettingsKeyClass::Unknown;
-	for (const auto &descriptor : kFixedSettingsKeyDescriptors)
-		if (upper == descriptor.key) return descriptor.keyClass;
-	return editSettingDescriptorByKeyInternal(upper) != nullptr ? MRSettingsKeyClass::Edit : MRSettingsKeyClass::Unknown;
+MRSettingsKeyClass classifySettingsKey(std::string_view key) {
+	bool serialized;
+	return classifySettingsKey(key, serialized);
 }
 
 bool isCanonicalSerializedSettingsKey(std::string_view key) {
-	std::string upper = upperAscii(trimAscii(key));
-
-	if (upper.empty()) return false;
-	for (const auto &descriptor : kFixedSettingsKeyDescriptors)
-		if (upper == descriptor.key) return descriptor.serialized;
-	return editSettingDescriptorByKeyInternal(upper) != nullptr;
+	bool serialized;
+	static_cast<void>(classifySettingsKey(key, serialized));
+	return serialized;
 }
 
 std::vector<std::string> canonicalSerializedSettingsKeys() {
@@ -714,12 +731,9 @@ std::vector<std::string> canonicalSerializedSettingsKeys() {
 std::size_t canonicalSerializedSettingsKeyCount() {
 	std::size_t editDescriptorCount = 0;
 	std::size_t fixedSerializedCount = 0;
-	std::size_t serializedEditCount = 0;
 	editSettingDescriptors(editDescriptorCount);
 
 	for (const auto &descriptor : kFixedSettingsKeyDescriptors)
 		if (descriptor.serialized) ++fixedSerializedCount;
-	for (std::size_t i = 0; i < editDescriptorCount; ++i)
-		++serializedEditCount;
-	return fixedSerializedCount + serializedEditCount;
+	return fixedSerializedCount + editDescriptorCount;
 }

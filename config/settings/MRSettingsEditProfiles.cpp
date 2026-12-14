@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -76,11 +77,11 @@ bool normalizeEditProfileOverridesInPlace(MREditExtensionProfile &profile, std::
 
 		if (!descriptor.profileSupported) continue;
 		if ((mask & descriptor.overrideBit) == 0) continue;
-		if (!applyEditSetupValueInternal(normalizedValues, descriptor.key, editSetupValueLiteral(profile.overrides.values, descriptor.key), errorMessage)) return false;
+		if (!applyEditSetupValueInternal(normalizedValues, &descriptor, editSetupValueLiteral(profile.overrides.values, descriptor), errorMessage)) return false;
 	}
 
 	profile.overrides.mask = mask;
-	profile.overrides.values = normalizedValues;
+	profile.overrides.values = std::move(normalizedValues);
 	if (errorMessage != nullptr) errorMessage->clear();
 	return true;
 }
@@ -256,8 +257,9 @@ bool applyConfiguredEditExtensionProfileDirective(const std::string &operation, 
 
 	if (op.empty()) return setError(errorMessage, "MRFEPROFILE operation may not be empty.");
 	if (id.empty()) return setError(errorMessage, "MRFEPROFILE profile id may not be empty.");
+	const std::string lookup = profileIdLookupKey(id);
 	for (std::size_t i = 0; i < profiles.size(); ++i)
-		if (profileIdLookupKey(profiles[i].id) == profileIdLookupKey(id)) {
+		if (profileIdLookupKey(profiles[i].id) == lookup) {
 			profile = &profiles[i];
 			break;
 		}
@@ -272,7 +274,7 @@ bool applyConfiguredEditExtensionProfileDirective(const std::string &operation, 
 		created.id = id;
 		created.name = name;
 		created.overrides.values = resolveEditSetupDefaults();
-		profiles.push_back(created);
+		profiles.push_back(std::move(created));
 		return setConfiguredEditExtensionProfiles(profiles, errorMessage);
 	}
 
@@ -296,7 +298,7 @@ bool applyConfiguredEditExtensionProfileDirective(const std::string &operation, 
 		const MREditSettingDescriptor *descriptor = editSettingDescriptorByKeyInternal(arg3);
 		if (descriptor == nullptr) return setError(errorMessage, "Unknown edit setting key for extension profile.");
 		if (!descriptor->profileSupported) return setError(errorMessage, std::string("Setting is global-only and cannot be overridden: ") + descriptor->key);
-		if (!applyEditSetupValueInternal(profile->overrides.values, descriptor->key, arg4, errorMessage)) return false;
+		if (!applyEditSetupValueInternal(profile->overrides.values, descriptor, arg4, errorMessage)) return false;
 		profile->overrides.mask |= descriptor->overrideBit;
 		return setConfiguredEditExtensionProfiles(profiles, errorMessage);
 	}

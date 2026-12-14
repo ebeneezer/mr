@@ -16,7 +16,7 @@ std::string profileIdLookupKey(const std::string &value);
 bool normalizeEditExtensionSelectorsInPlace(std::vector<std::string> &selectors, std::string *errorMessage);
 bool normalizeEditProfileOverridesInPlace(MREditExtensionProfile &profile, std::string *errorMessage);
 bool validateNormalizedEditProfiles(const std::vector<MREditExtensionProfile> &profiles, std::string *errorMessage);
-bool applyEditSetupValueInternal(MREditSetupSettings &current, const std::string &keyName, const std::string &value, std::string *errorMessage);
-std::string editSetupValueLiteral(const MREditSetupSettings &settings, const char *key);
+bool applyEditSetupValueInternal(MREditSetupSettings &current, const MREditSettingDescriptor *descriptor, const std::string &value, std::string *errorMessage);
+std::string editSetupValueLiteral(const MREditSetupSettings &settings, const MREditSettingDescriptor &descriptor);
 
 #endif

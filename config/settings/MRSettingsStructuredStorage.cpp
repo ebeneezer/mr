@@ -69,11 +69,6 @@ Value keymapStagingBranch(MRVMRuntimeKv &runtimeKv) {
 	return runtimeKv.ensureChild(settingsStagingRoot(runtimeKv), "keymap");
 }
 
-bool contains(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-	return mrvmHashContainsValue(store, store, parent, key);
-}
-
 int readInt(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key, int fallback = 0) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 	Value value;
@@ -153,11 +148,13 @@ MREditSetupSettings readEditSettings(MRVMRuntimeKv &runtimeKv, const Value &pare
 	std::size_t count = 0;
 	const MREditSettingDescriptor *descriptors = editSettingDescriptors(count);
 
+	MRVMHashStore &store = runtimeKv.globalStore();
 	for (std::size_t i = 0; i < count; ++i) {
-		const char *key = descriptors[i].key;
-		if (!contains(runtimeKv, parent, key)) continue;
-		std::string ignoredError;
-		static_cast<void>(applyEditSetupValueInternal(settings, key, readString(runtimeKv, parent, key), &ignoredError));
+		Value value;
+		if (!store.tryRead(parent.hashHandle, descriptors[i].key, value)) continue;
+		// A missing field keeps its default. A present non-string reads as empty.
+		if (value.type != TYPE_STR) value.s.clear();
+		static_cast<void>(applyEditSetupValueInternal(settings, &descriptors[i], value.s, nullptr));
 	}
 	return settings;
 }
@@ -167,7 +164,7 @@ void writeEditSettings(MRVMRuntimeKv &runtimeKv, const Value &parent, const MREd
 	const MREditSettingDescriptor *descriptors = editSettingDescriptors(count);
 
 	for (std::size_t i = 0; i < count; ++i)
-		writeString(runtimeKv, parent, descriptors[i].key, editSetupValueLiteral(settings, descriptors[i].key));
+		writeString(runtimeKv, parent, descriptors[i].key, editSetupValueLiteral(settings, descriptors[i]));
 }
 
 unsigned long long readMask(MRVMRuntimeKv &runtimeKv, const Value &parent) {
@@ -193,7 +190,7 @@ std::vector<MREditExtensionProfile> readEditProfiles(MRVMRuntimeKv &runtimeKv, c
 		profile.overrides.mask = readMask(runtimeKv, profileNode);
 		Value overrides;
 		if (runtimeKv.findChild(profileNode, "overrides", overrides)) profile.overrides.values = readEditSettings(runtimeKv, overrides);
-		profiles.push_back(profile);
+		profiles.push_back(std::move(profile));
 	}
 	return profiles;
 }
@@ -226,7 +223,7 @@ std::vector<MRCompilerProfile> readCompilerProfiles(MRVMRuntimeKv &runtimeKv, co
 			profile.*(field.member) = readString(runtimeKv, profileNode, field.key);
 		for (const CompilerStringListField &field : kCompilerStringListFields)
 			profile.*(field.member) = readStringList(runtimeKv, profileNode, field.key);
-		profiles.push_back(profile);
+		profiles.push_back(std::move(profile));
 	}
 	return profiles;
 }

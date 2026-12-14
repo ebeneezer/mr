@@ -23,7 +23,6 @@
 #include <iterator>
 #include <map>
 #include <pwd.h>
-#include <regex>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <string>
@@ -81,11 +80,12 @@ std::string mr::settings::storage::describeStorageSettingsLoadReport(const MRSet
 }
 
 bool mr::settings::storage::diffStorageSettingsSources(const std::string &beforeSource, const std::string &afterSource, std::vector<MRSettingsChangeEntry> &changes, std::string *errorMessage) {
-	const MRFlattenedSettingsDocument before = flattenSettingsDocument(parseSettingsDocument(beforeSource, true));
-	const MRFlattenedSettingsDocument after = flattenSettingsDocument(parseSettingsDocument(afterSource, true));
-
 	changes.clear();
-	diffFlattenedDocuments(before, after, changes);
+	if (beforeSource != afterSource) {
+		const MRFlattenedSettingsDocument before = flattenSettingsDocument(parseSettingsDocument(beforeSource, true));
+		const MRFlattenedSettingsDocument after = flattenSettingsDocument(parseSettingsDocument(afterSource, true));
+		diffFlattenedDocuments(before, after, changes);
+	}
 	if (errorMessage != nullptr) errorMessage->clear();
 	return true;
 }
@@ -106,23 +106,8 @@ std::string mr::settings::storage::buildSettingsMacroSourceFromRuntimeModel(cons
 }
 
 std::string buildSettingsMacroSourcePreservingWorkspace(const MRSetupPaths &paths, std::string_view previousSource) {
-	static const std::regex workspacePattern(R"(MRSETUP\s*\(\s*'WORKSPACE'\s*,\s*'((?:''|[^'])*)'\s*\)\s*;?)", std::regex_constants::ECMAScript | std::regex_constants::icase);
 	std::string source = buildSettingsMacroSource(paths);
-	std::string previousText(previousSource);
-	std::string workspaceLines;
-	std::smatch match;
-
-	while (std::regex_search(previousText, match, workspacePattern)) {
-		workspaceLines += "MRSETUP('WORKSPACE', '";
-		workspaceLines += match[1].str();
-		workspaceLines += "');\n";
-		previousText = match.suffix().str();
-	}
-	if (!workspaceLines.empty()) {
-		const std::size_t endMacro = source.rfind("END_MACRO;");
-
-		if (endMacro != std::string::npos) source.insert(endMacro, workspaceLines);
-	}
+	preserveWorkspaceRecords(source, previousSource);
 	return source;
 }
 

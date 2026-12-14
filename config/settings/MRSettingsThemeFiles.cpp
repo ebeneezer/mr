@@ -14,6 +14,7 @@
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
+#include <utility>
 
 namespace {
 
@@ -147,7 +148,7 @@ std::string defaultColorThemePathForSettings(std::string_view settingsPath) {
 }
 
 bool parseThemeSetupAssignments(const std::string &source, std::map<std::string, std::string> &assignments, bool *upgradeRequired, std::string *errorMessage) {
-	static const std::regex pattern("(?:MRSETUP\\s*\\(\\s*'((?:''|[^'])*)'\\s*,\\s*'((?:''|[^'])*)'\\s*\\)|([A-Z_][A-Z0-9_]*)\\s*\\(\\s*'((?:''|[^'])*)'\\s*(?:,\\s*'((?:''|[^'])*)')?\\s*\\))", std::regex::icase);
+	static const std::regex pattern("(?:MRSETUP\\s*\\(\\s*'([^']*(?:''[^']*)*)'\\s*,\\s*'([^']*(?:''[^']*)*)'\\s*\\)|([A-Z_][A-Z0-9_]*)\\s*\\(\\s*'([^']*(?:''[^']*)*)'\\s*(?:,\\s*'([^']*(?:''[^']*)*)')?\\s*\\))", std::regex::icase);
 	bool localUpgradeRequired = false;
 	assignments.clear();
 
@@ -159,7 +160,7 @@ bool parseThemeSetupAssignments(const std::string &source, std::map<std::string,
 		std::string key = trimAscii(unescapeMrmacSingleQuotedLiteral(mrsetupRecord ? (*it)[1].str() : (*it)[3].str()));
 		std::string value = unescapeMrmacSingleQuotedLiteral(mrsetupRecord ? (*it)[2].str() : (*it)[4].str() + (*it)[5].str());
 		if (key.empty()) continue;
-		assignments[upperAscii(key)] = value;
+		assignments[upperAscii(std::move(key))] = std::move(value);
 	}
 	{
 		const auto versionIt = assignments.find(std::string(mrThemeVersionSetupKey()));
