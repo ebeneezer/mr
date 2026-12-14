@@ -1,6 +1,6 @@
 #include "MRFileEditor.hpp"
 
-bool MRFileEditor::syncAfterCommittedDocument(std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState, const MRTextBufferModel::DocumentChangeSet *changeSet) {
+bool MRFileEditor::syncAfterCommittedDocument(std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState, const MRTextBufferModel::DocumentChangeSet *changeSet, const MRTextBufferModel::UndoViewState *restoredView) {
 	const MRTextBufferModel::Document &document = mBufferModel.document();
 	const bool documentChanged = mCachedCursorLineDocumentId != 0 && mCachedCursorLineDocumentId != document.documentId();
 	const bool wholeDocumentChanged = changeSet != nullptr && changeSet->changed && changeSet->touchedRange.start == 0 &&
@@ -42,6 +42,10 @@ bool MRFileEditor::syncAfterCommittedDocument(std::size_t cursorPos, std::size_t
 	selEnd = canonicalCursorOffset(selEnd);
 	mBufferModel.setCursorAndSelection(cursorPos, selStart, selEnd);
 	syncDisplayedCursorColumnFromCursor(false);
+	if (restoredView != nullptr && freeCursorMovementEnabled() && restoredView->cursorVisualColumn >= 0) {
+		mCursorVisualLine += restoredView->cursorExtraRows;
+		mCursorVisualColumn = restoredView->cursorVisualColumn;
+	}
 	mBufferModel.setModified(modifiedState);
 	updateAutosaveState();
 	if (changeSet == nullptr) {

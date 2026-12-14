@@ -5,6 +5,7 @@
 #include "../../app/commands/MRWindowCommands.hpp"
 #include "../MREditWindow.hpp"
 
+#include <algorithm>
 #include <cerrno>
 #include <chrono>
 #include <fstream>
@@ -325,8 +326,15 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 	for (std::size_t i = 0; i < pieceCount; ++i) {
 		mr::editor::PieceChunkView chunk = mBufferModel.document().pieceChunk(i);
 		if (chunk.length == 0) continue;
-		appendNormalizedTextSaveChunk(std::string_view(chunk.data, chunk.length), saveOptions, normalizeState, outputBuffer);
-		if (outputBuffer.size() >= flushThresholdBytes && !flushOutput()) return failWrite();
+		// A single mapped piece can span the entire file. Keep one stream
+		// state across slices, including a pending CR or trailing Ctrl-Z.
+		std::string_view remaining(chunk.data, chunk.length);
+		while (!remaining.empty()) {
+			const std::size_t count = std::min(remaining.size(), flushThresholdBytes);
+			appendNormalizedTextSaveChunk(remaining.substr(0, count), saveOptions, normalizeState, outputBuffer);
+			remaining.remove_prefix(count);
+			if (outputBuffer.size() >= flushThresholdBytes && !flushOutput()) return failWrite();
+		}
 	}
 	finalizeNormalizedTextSaveStream(saveOptions, normalizeState, outputBuffer);
 	if (!flushOutput()) return failWrite();

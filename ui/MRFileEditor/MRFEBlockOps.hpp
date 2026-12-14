@@ -88,6 +88,7 @@ class MRFEBlockOps {
 	bool loadBlockFromFile(MRFileEditor &editor, const std::string &path, std::string *errorText = nullptr);
 	bool saveBlockToFile(MRFileEditor &editor, const std::string &path, std::string *errorText = nullptr);
 	bool setCommittedStream(MRFileEditor &editor, std::size_t start, std::size_t end);
+	bool setCommittedBlock(MRFileEditor &editor, const MRFEBlockGeometry &block);
 	bool setCommittedBlock(MRFileEditor &editor, MRFEBlockMode mode, std::size_t anchor, std::size_t cursor, int anchorColumn = -1, int cursorColumn = -1);
 
 	bool begin(MRFileEditor &editor, MRFEBlockMode mode);

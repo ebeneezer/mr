@@ -37,34 +37,15 @@ bool MRFileEditor::hasShiftModifier(ushort mods) noexcept {
 	return (mods & kbShift) != 0;
 }
 
-void captureCurrentBlockStateForUndo(TView *owner, MRTextBufferModel::CustomUndoRecord &record) {
-	record.blockMode = 0;
-	record.blockAnchor = 0;
-	record.blockEnd = 0;
-	record.blockAnchorColumn = -1;
-	record.blockEndColumn = -1;
-	record.blockMarkingOn = false;
-	if (MREditWindow *window = dynamic_cast<MREditWindow *>(owner); window != nullptr && window->hasBlock()) {
-		record.blockMode = window->blockStatus();
-		record.blockAnchor = window->blockAnchorPtr();
-		record.blockEnd = window->blockEffectiveEndPtr();
-		if (record.blockMode == MREditWindow::bmColumn) {
-			record.blockAnchorColumn = std::max(0, window->blockCol1() - 1);
-			record.blockEndColumn = std::max(0, window->blockCol2() - 1);
-		}
-		record.blockMarkingOn = true;
-	}
-}
-
-void applyRestoredBlockStateToOwner(MRFileEditor &editor, TView *owner, const MRTextBufferModel::CustomUndoRecord &record) {
+void applyRestoredBlockStateToOwner(MRFileEditor &editor, TView *owner, const MRTextBufferModel::UndoViewState &view) {
 	MREditWindow *window = dynamic_cast<MREditWindow *>(owner);
 
-	if (record.blockMarkingOn && window != nullptr) {
-		window->applyCommittedBlockState(record.blockMode, false, record.blockAnchor, record.blockEnd, record.blockAnchorColumn, record.blockEndColumn);
+	if (view.blockMode != 0 && window != nullptr) {
+		window->restoreUndoBlock(view);
 		return;
 	}
-	if (record.blockMarkingOn && owner != nullptr) {
-		editor.setBlockOverlayState(record.blockMode, record.blockAnchor, record.blockEnd, record.blockMarkingOn, false, record.blockAnchorColumn, record.blockEndColumn);
+	if (view.blockMode != 0 && owner != nullptr) {
+		editor.setBlockOverlayState(view.blockMode, view.blockAnchor, view.blockEnd, true, false, view.blockAnchorColumn, view.blockEndColumn);
 		return;
 	}
 	if (owner == nullptr) {
@@ -90,7 +71,7 @@ void MRFileEditor::pushUndoSnapshot() {
 		record.selAnchor = 0;
 		record.selCursor = 0;
 	}
-	captureCurrentBlockStateForUndo(owner, record);
+	if (auto *window = dynamic_cast<MREditWindow *>(owner)) record.view = window->captureUndoViewState();
 	mBufferModel.pushUndoSnapshot(std::move(record));
 }
 
@@ -108,8 +89,8 @@ bool MRFileEditor::revertUndoSuffix(std::size_t baseDepth) {
 	changeSet.oldVersion = oldVersion;
 	changeSet.newVersion = mBufferModel.version();
 	changeSet.touchedRange = MRTextBufferModel::Range(0, std::max(oldLength, mBufferModel.length()));
-	syncAfterCommittedDocument(mBufferModel.cursor(), mBufferModel.selectionStart(), mBufferModel.selectionEnd(), mBufferModel.isModified(), &changeSet);
-	applyRestoredBlockStateToOwner(*this, owner, record);
+	syncAfterCommittedDocument(mBufferModel.cursor(), mBufferModel.selectionStart(), mBufferModel.selectionEnd(), mBufferModel.isModified(), &changeSet, &record.view);
+	applyRestoredBlockStateToOwner(*this, owner, record.view);
 	return true;
 }
 
@@ -471,48 +452,27 @@ void MRFileEditor::handleCommand(TEvent &event) {
 			requestSystemClipboardPaste();
 			break;
 		case cmUndo:
-		case cmMrEditUndo: {
-			MRTextBufferModel::CustomUndoRecord record;
-			MRTextBufferModel::CustomUndoRecord redoBlockState;
-			const std::size_t oldLength = mBufferModel.length();
-			const std::size_t oldVersion = mBufferModel.version();
-			captureCurrentBlockStateForUndo(owner, redoBlockState);
-			if (mBufferModel.undo(&record)) {
-				mBufferModel.updateRedoTopBlockState(redoBlockState);
-				const bool modifiedState = mBufferModel.isModified();
-				const std::size_t newLength = mBufferModel.length();
-				MRTextBufferModel::DocumentChangeSet changeSet = record.changeSet;
-				changeSet.changed = true;
-				changeSet.oldLength = oldLength;
-				changeSet.newLength = newLength;
-				changeSet.oldVersion = oldVersion;
-				changeSet.newVersion = mBufferModel.version();
-				if (!record.changeSet.changed) changeSet.touchedRange = MRTextBufferModel::Range(0, std::max(oldLength, newLength));
-				adoptCommittedDocument(mBufferModel.document(), mBufferModel.cursor(), mBufferModel.selectionStart(), mBufferModel.selectionEnd(), modifiedState, &changeSet);
-				applyRestoredBlockStateToOwner(*this, owner, record);
-			}
-			break;
-		}
+		case cmMrEditUndo:
 		case cmMrEditRedo: {
+			const bool redo = event.message.command == cmMrEditRedo;
 			MRTextBufferModel::CustomUndoRecord record;
-			MRTextBufferModel::CustomUndoRecord undoBlockState;
+			MRTextBufferModel::UndoViewState currentView;
 			const std::size_t oldLength = mBufferModel.length();
 			const std::size_t oldVersion = mBufferModel.version();
-			captureCurrentBlockStateForUndo(owner, undoBlockState);
-			if (mBufferModel.redo(&record)) {
-				mBufferModel.updateUndoTopBlockState(undoBlockState);
-				const bool modifiedState = mBufferModel.isModified();
-				const std::size_t newLength = mBufferModel.length();
-				MRTextBufferModel::DocumentChangeSet changeSet = record.changeSet;
-				changeSet.changed = true;
-				changeSet.oldLength = oldLength;
-				changeSet.newLength = newLength;
-				changeSet.oldVersion = oldVersion;
-				changeSet.newVersion = mBufferModel.version();
-				if (!record.changeSet.changed) changeSet.touchedRange = MRTextBufferModel::Range(0, std::max(oldLength, newLength));
-				adoptCommittedDocument(mBufferModel.document(), mBufferModel.cursor(), mBufferModel.selectionStart(), mBufferModel.selectionEnd(), modifiedState, &changeSet);
-				applyRestoredBlockStateToOwner(*this, owner, record);
-			}
+			if (auto *window = dynamic_cast<MREditWindow *>(owner)) currentView = window->captureUndoViewState();
+			const bool restored = redo ? mBufferModel.redo(&record) : mBufferModel.undo(&record);
+			if (!restored) break;
+			if (redo) mBufferModel.updateUndoTopViewState(currentView);
+			else mBufferModel.updateRedoTopViewState(currentView);
+			MRTextBufferModel::DocumentChangeSet changeSet = record.changeSet;
+			changeSet.changed = true;
+			changeSet.oldLength = oldLength;
+			changeSet.newLength = mBufferModel.length();
+			changeSet.oldVersion = oldVersion;
+			changeSet.newVersion = mBufferModel.version();
+			if (!record.changeSet.changed) changeSet.touchedRange = MRTextBufferModel::Range(0, std::max(oldLength, changeSet.newLength));
+			syncAfterCommittedDocument(mBufferModel.cursor(), mBufferModel.selectionStart(), mBufferModel.selectionEnd(), mBufferModel.isModified(), &changeSet, &record.view);
+			applyRestoredBlockStateToOwner(*this, owner, record.view);
 			break;
 		}
 		case cmMrTextUpperCaseMenu:

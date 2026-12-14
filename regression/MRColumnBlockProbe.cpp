@@ -1,4 +1,6 @@
 #include "ui/MREditWindow.hpp"
+#include "app/MRCommands.hpp"
+#include "config/settings/MRSettingsRuntime.hpp"
 
 #include <clocale>
 #include <cwchar>
@@ -61,6 +63,79 @@ bool checkUnicodeTransfer() {
 	       target.getEditor()->revertUndoSuffix(0) && target.getEditor()->snapshotText() == "a\nb\nc";
 }
 
+void sendCommand(MRFileEditor &editor, ushort command) {
+	TEvent event{};
+	event.what = evCommand;
+	event.message.command = command;
+	editor.handleEvent(event);
+}
+
+bool checkMarkedTarget(int from, int to, bool move) {
+	MREditWindow source(TRect(0, 0, 80, 25), "Source", 1);
+	MREditWindow target(TRect(0, 0, 80, 25), "Target", 2);
+	MRFileEditor &src = *source.getEditor();
+	MRFileEditor &dst = *target.getEditor();
+	const std::string original = "head\r\n12345\nend";
+	src.bufferModel().setText("abc\nsource");
+	dst.bufferModel().setText(original);
+	dst.setInsertModeEnabled(true);
+	source.applyCommittedBlockState(from, false, 2, 1, 2, 1);
+	target.applyCommittedBlockState(to, false, 10, 7, 4, 1);
+	dst.setCursorOffset(8);
+	if (!target.blockContainsPosition(8, 1, 2)) return false;
+	if (!(move ? source.moveBlockTo(target) : source.copyBlockTo(target))) return false;
+
+	const bool lines = from == MREditWindow::bmLine;
+	const std::string inserted = lines ? "head\r\nabc\n12345\nend" : "head\r\n12b345\nend";
+	const std::size_t first = lines ? 6 : 8;
+	if (dst.snapshotText() != inserted || target.blockStatus() != from || dst.cursorOffset() != first) return false;
+	const std::string afterSource = src.snapshotText();
+	sendCommand(dst, cmMrEditUndo);
+	if (dst.snapshotText() != original || dst.cursorOffset() != 8 || target.blockStatus() != to ||
+	    target.blockAnchorPtr() != 10 || target.blockEffectiveEndPtr() != 7 ||
+	    target.blockAnchorColumn() != 5 || target.blockEndColumn() != 2) return false;
+	if (src.snapshotText() != afterSource || source.hasBlock() == move) return false;
+	if (move) sendCommand(src, cmMrEditUndo);
+	sendCommand(dst, cmMrEditRedo);
+	return src.snapshotText() == "abc\nsource" && source.blockStatus() == from &&
+	       source.blockAnchorColumn() == 3 && source.blockEndColumn() == 2 &&
+	       dst.snapshotText() == inserted && target.blockStatus() == from && dst.cursorOffset() == first;
+}
+
+bool checkVirtualTarget() {
+	if (!setConfiguredCursorBehaviour(MRCursorBehaviour::FreeMovement)) return false;
+	MREditWindow source(TRect(0, 0, 80, 25), "Source", 1);
+	MREditWindow target(TRect(0, 0, 80, 25), "Target", 2);
+	MRFileEditor &dst = *target.getEditor();
+	dst.refreshEditorSettingsSnapshot();
+	dst.bufferModel().setText("ABC\r\nXYZ");
+	dst.setInsertModeEnabled(true);
+	source.getEditor()->bufferModel().setText("abc");
+	source.applyCommittedBlockState(MREditWindow::bmStream, false, 1, 2);
+	// Both the right edge and the free cursor are beyond the final text cell.
+	target.applyCommittedBlockState(MREditWindow::bmColumn, false, 8, 1, 7, 1);
+	dst.setCursorOffsetAtVisualColumn(8, 5);
+	if (!target.blockContainsPosition(8, 1, 5) || !source.copyBlockTo(target)) return false;
+	if (dst.snapshotText() != "ABC\r\nXYZ  b" || dst.cursorOffset() != 10) return false;
+	sendCommand(dst, cmMrEditUndo);
+	return dst.snapshotText() == "ABC\r\nXYZ" && checkRectangle(target, 1, 2, 2, 6) &&
+	       dst.cursorOffset() == 8 && dst.displayedCursorColumn() == 5;
+}
+
+bool checkJoinedLineBreak() {
+	MREditWindow source(TRect(0, 0, 80, 25), "Source", 1);
+	MREditWindow target(TRect(0, 0, 80, 25), "Target", 2);
+	MRFileEditor &dst = *target.getEditor();
+	source.getEditor()->bufferModel().setText("\nx");
+	source.applyCommittedBlockState(MREditWindow::bmStream, false, 0, 2);
+	dst.bufferModel().setText("a\rb");
+	dst.setInsertModeEnabled(true);
+	dst.setCursorOffset(2);
+	if (!source.copyBlockTo(target)) return false;
+	// The LF belongs to the payload, but the cursor cannot split a CRLF.
+	return dst.snapshotText() == "a\r\nxb" && target.blockAnchorPtr() == 2 && dst.cursorOffset() == 3;
+}
+
 }
 
 int main() {
@@ -68,8 +143,20 @@ int main() {
 		std::cerr << "Run this probe in a UTF-8 locale with zero-width combining marks.\n";
 		return 2;
 	}
-	if (!checkColumnEdits("\n") || !checkColumnEdits("\r\n") || !checkUnicodeTransfer()) {
+	if (!checkColumnEdits("\n") || !checkColumnEdits("\r\n") || !checkUnicodeTransfer() || !checkJoinedLineBreak()) {
 		std::cerr << "Column transfer or its refreshed rectangle changed.\n";
+		return 1;
+	}
+	for (int from : {MREditWindow::bmStream, MREditWindow::bmColumn, MREditWindow::bmLine}) {
+		for (int to : {MREditWindow::bmStream, MREditWindow::bmColumn, MREditWindow::bmLine}) {
+			if (!checkMarkedTarget(from, to, false) || !checkMarkedTarget(from, to, true)) {
+				std::cerr << "Marked target transfer failed for " << from << " -> " << to << '\n';
+				return 1;
+			}
+		}
+	}
+	if (!checkVirtualTarget()) {
+		std::cerr << "The virtual cursor or column corner was lost at EOF.\n";
 		return 1;
 	}
 	return 0;

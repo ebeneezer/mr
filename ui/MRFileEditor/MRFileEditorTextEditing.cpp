@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <sstream>
+#include <string_view>
 
 namespace {
 
@@ -309,14 +310,13 @@ unsigned short MRFileEditor::lastMouseSelectionModifiers() const noexcept {
 }
 
 bool MRFileEditor::replaceRangeAndSelect(std::size_t start, std::size_t end, const char *data, std::size_t length) {
-	std::string text;
 	MRTextBufferModel::StagedTransaction transaction(mBufferModel.readSnapshot(), "replace-range-select");
 	MRTextBufferModel::Range range;
 
 	if (mReadOnly) return false;
 	if (end < start) std::swap(start, end);
 	range = MRTextBufferModel::Range(start, end).clamped(mBufferModel.length());
-	if (data != nullptr && length != 0) text.assign(data, length);
+	const std::string_view text(data != nullptr ? data : "", data != nullptr ? length : 0);
 	transaction.replace(range, text);
 	return applyStagedTransaction(transaction, range.start, range.start, range.start + text.size(), true).applied();
 }
@@ -347,7 +347,8 @@ int MRFileEditor::paddingColumnsBeforeInsertAtCursor() const noexcept {
 }
 
 bool MRFileEditor::insertBufferText(const std::string &text) {
-	std::string insertedText = text;
+	std::string paddedText;
+	std::string_view insertedText = text;
 	std::size_t start = mBufferModel.cursor();
 	std::size_t end = start;
 	MRTextBufferModel::Range range;
@@ -359,17 +360,21 @@ bool MRFileEditor::insertBufferText(const std::string &text) {
 	if (mReadOnly) return false;
 	if (!insertedText.empty()) {
 		const int paddingColumns = paddingColumnsBeforeInsertAtCursor();
-		if (paddingColumns > 0) insertedText.insert(0, static_cast<std::size_t>(paddingColumns), ' ');
+		if (paddingColumns > 0) {
+			paddedText.reserve(static_cast<std::size_t>(paddingColumns) + text.size());
+			paddedText.assign(static_cast<std::size_t>(paddingColumns), ' ');
+			paddedText.append(text);
+			insertedText = paddedText;
+		}
 	}
 	if (replaceSelection) {
 		range = mBufferModel.selection().range();
 		start = range.start;
 		end = range.end;
-	} else if (!mInsertMode) {
-		std::size_t endSel = mBufferModel.cursor();
-		for (std::string::size_type i = 0; i < insertedText.size() && endSel < lineEndOffset(start); ++i)
-			endSel = nextCharOffset(endSel);
-		end = endSel;
+	} else if (!mInsertMode && !insertedText.empty()) {
+		const std::size_t lineEnd = lineEndOffset(start);
+		for (std::size_t i = 0; i < insertedText.size() && end < lineEnd; ++i)
+			end = nextCharOffset(end);
 	}
 	range = MRTextBufferModel::Range(start, end).clamped(mBufferModel.length());
 	transaction.replace(range, insertedText);

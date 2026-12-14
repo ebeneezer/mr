@@ -27,6 +27,19 @@ class MRTextBufferModel {
 	using CommitResult = mr::editor::CommitResult;
 	using CommitStatus = mr::editor::CommitStatus;
 
+	// Several visual positions can share an offset at a short line or EOF.
+	struct UndoViewState {
+		std::size_t cursorExtraRows = 0;
+		int cursorVisualColumn = -1;
+		int blockMode = 0;
+		std::size_t blockAnchor = 0;
+		std::size_t blockEnd = 0;
+		std::size_t blockAnchorLine = 0;
+		std::size_t blockEndLine = 0;
+		int blockAnchorColumn = -1;
+		int blockEndColumn = -1;
+	};
+
 	struct CustomUndoRecord {
 		mr::editor::ReadSnapshot preSnapshot;
 		std::size_t cursor;
@@ -34,12 +47,7 @@ class MRTextBufferModel {
 		std::size_t selCursor;
 		bool modifiedState = false;
 		DocumentChangeSet changeSet;
-		int blockMode = 0;
-		std::size_t blockAnchor = 0;
-		std::size_t blockEnd = 0;
-		int blockAnchorColumn = -1;
-		int blockEndColumn = -1;
-		bool blockMarkingOn = false;
+		UndoViewState view;
 	};
 
   private:
@@ -252,9 +260,8 @@ class MRTextBufferModel {
 		if (!mShared->undoStack.empty()) mShared->undoStack.pop_back();
 	}
 
-	void updateUndoTopBlockState(const CustomUndoRecord &record) {
-		if (mShared->undoStack.empty()) return;
-		copyBlockState(mShared->undoStack.back(), record);
+	void updateUndoTopViewState(const UndoViewState &view) {
+		if (!mShared->undoStack.empty()) mShared->undoStack.back().view = view;
 	}
 
 	void updateUndoTopChangeSet(const DocumentChangeSet &changeSet) {
@@ -262,24 +269,23 @@ class MRTextBufferModel {
 		mShared->undoStack.back().changeSet = changeSet;
 	}
 
-	void updateRedoTopBlockState(const CustomUndoRecord &record) {
-		if (mShared->redoStack.empty()) return;
-		copyBlockState(mShared->redoStack.back(), record);
+	void updateRedoTopViewState(const UndoViewState &view) {
+		if (!mShared->redoStack.empty()) mShared->redoStack.back().view = view;
 	}
 
 	bool revertUndoSuffix(std::size_t baseDepth, CustomUndoRecord *outRecord = nullptr) {
 		if (baseDepth >= mShared->undoStack.size()) return false;
 
-		CustomUndoRecord record = mShared->undoStack[baseDepth];
+		CustomUndoRecord &record = mShared->undoStack[baseDepth];
 		mShared->document.restoreFromSnapshot(record.preSnapshot);
 		mCursor.offset = record.cursor;
 		mSelection.anchor = record.selAnchor;
 		mSelection.cursor = record.selCursor;
 		mShared->modified = record.modifiedState;
+		if (outRecord != nullptr) *outRecord = std::move(record);
 		mShared->undoStack.resize(baseDepth);
 		mShared->redoStack.clear();
 		clampState();
-		if (outRecord != nullptr) *outRecord = std::move(record);
 		return true;
 	}
 
@@ -295,14 +301,14 @@ class MRTextBufferModel {
 		redoRecord.modifiedState = mShared->modified;
 		mShared->redoStack.push_back(std::move(redoRecord));
 
-		const CustomUndoRecord &undoRecord = mShared->undoStack.back();
+		CustomUndoRecord &undoRecord = mShared->undoStack.back();
 		mShared->redoStack.back().changeSet = undoRecord.changeSet;
 		mShared->document.restoreFromSnapshot(undoRecord.preSnapshot);
 		mCursor.offset = undoRecord.cursor;
 		mSelection.anchor = undoRecord.selAnchor;
 		mSelection.cursor = undoRecord.selCursor;
 		mShared->modified = undoRecord.modifiedState;
-		if (outRecord) *outRecord = undoRecord;
+		if (outRecord) *outRecord = std::move(undoRecord);
 
 		mShared->undoStack.pop_back();
 		clampState();
@@ -321,14 +327,14 @@ class MRTextBufferModel {
 		undoRecord.modifiedState = mShared->modified;
 		mShared->undoStack.push_back(std::move(undoRecord));
 
-		const CustomUndoRecord &redoRecord = mShared->redoStack.back();
+		CustomUndoRecord &redoRecord = mShared->redoStack.back();
 		mShared->undoStack.back().changeSet = redoRecord.changeSet;
 		mShared->document.restoreFromSnapshot(redoRecord.preSnapshot);
 		mCursor.offset = redoRecord.cursor;
 		mSelection.anchor = redoRecord.selAnchor;
 		mSelection.cursor = redoRecord.selCursor;
 		mShared->modified = redoRecord.modifiedState;
-		if (outRecord) *outRecord = redoRecord;
+		if (outRecord) *outRecord = std::move(redoRecord);
 
 		mShared->redoStack.pop_back();
 		clampState();
@@ -533,15 +539,6 @@ class MRTextBufferModel {
 
 	std::size_t clampOffset(std::size_t pos) const noexcept {
 		return mShared->document.clampOffset(pos);
-	}
-
-	static void copyBlockState(CustomUndoRecord &target, const CustomUndoRecord &source) noexcept {
-		target.blockMode = source.blockMode;
-		target.blockAnchor = source.blockAnchor;
-		target.blockEnd = source.blockEnd;
-		target.blockAnchorColumn = source.blockAnchorColumn;
-		target.blockEndColumn = source.blockEndColumn;
-		target.blockMarkingOn = source.blockMarkingOn;
 	}
 
 	void clampState() noexcept {

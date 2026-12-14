@@ -20,6 +20,11 @@ int main() {
 		std::cerr << "Copied selection lost bytes across pieces or changed after deletion\n";
 		return 1;
 	}
+	if (saved.lineStartByIndex(1) != 5 || saved.lineStartByIndex(2) != 6 ||
+	    saved.lineStartByIndex(3) != 8 || saved.lineStartByIndex(4) != 10) {
+		std::cerr << "Line lookup counted a split CRLF twice or skipped an empty row\n";
+		return 1;
+	}
 	if (reader.next() != "a\xc3\xa9" || reader.offset() != 5 ||
 	    !reader.next().empty() || reader.offset() != 6 ||
 	    reader.next() != "b" || reader.offset() != 8 ||

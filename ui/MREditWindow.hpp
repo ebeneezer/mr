@@ -498,19 +498,14 @@ class MREditWindow : public TWindow, public MRDesktopWindow {
 
 			bool replacedNonPersistentBlock = false;
 			std::size_t replacementUndoDepthBefore = 0;
-			MRTextBufferModel::CustomUndoRecord replacementBlockState;
+			MRTextBufferModel::UndoViewState replacementView;
 			if (prepareBlockForEditorInput(event)) {
 				const bool columnBlock = mBlockOps.mGeometry.mode == MRFEBlockMode::Column;
 				const int replacementColumn = mBlockOps.mGeometry.col1;
 				std::string errorText;
 
 				replacementUndoDepthBefore = editor->bufferModel().undoStackDepth();
-				replacementBlockState.blockMode = blockStatus();
-				replacementBlockState.blockAnchor = blockAnchorPtr();
-				replacementBlockState.blockEnd = blockEffectiveEndPtr();
-				replacementBlockState.blockAnchorColumn = columnBlock ? std::max(0, blockCol1() - 1) : -1;
-				replacementBlockState.blockEndColumn = columnBlock ? std::max(0, blockCol2() - 1) : -1;
-				replacementBlockState.blockMarkingOn = true;
+				replacementView = captureUndoViewState();
 				replacedNonPersistentBlock = deleteBlock(&errorText);
 				if (!replacedNonPersistentBlock && !errorText.empty()) mrLogMessage(errorText.c_str());
 				if (replacedNonPersistentBlock && columnBlock) {
@@ -526,7 +521,7 @@ class MREditWindow : public TWindow, public MRDesktopWindow {
 				MRTextBufferModel &buffer = editor->bufferModel();
 				while (buffer.undoStackDepth() > replacementUndoDepthBefore + 1)
 					buffer.popUndoSnapshot();
-				if (buffer.undoStackDepth() > replacementUndoDepthBefore) buffer.updateUndoTopBlockState(replacementBlockState);
+				if (buffer.undoStackDepth() > replacementUndoDepthBefore) buffer.updateUndoTopViewState(replacementView);
 			}
 			if (editor != nullptr) {
 				if (originalEvent == evMouseDown) {
@@ -1570,6 +1565,38 @@ class MREditWindow : public TWindow, public MRDesktopWindow {
 
 		int blockEndColumn() const {
 			return mBlockOps.mGeometry.cursorColumn + 1;
+		}
+
+		MRTextBufferModel::UndoViewState captureUndoViewState() const {
+			MRTextBufferModel::UndoViewState view;
+			if (editor != nullptr && editor->freeCursorMovementEnabled()) {
+				view.cursorExtraRows = editor->displayedCursorLineIndex() - editor->cachedCursorLineIndex();
+				view.cursorVisualColumn = editor->displayedCursorColumn();
+			}
+			if (!hasBlock()) return view;
+			const MRFEBlockGeometry &block = mBlockOps.mGeometry;
+			view.blockMode = static_cast<int>(block.mode);
+			view.blockAnchor = block.anchor;
+			view.blockEnd = block.cursor;
+			// Retain both directed corners, including rows below EOF.
+			view.blockAnchorLine = block.anchorLine;
+			view.blockEndLine = block.cursorLine;
+			view.blockAnchorColumn = block.anchorColumn;
+			view.blockEndColumn = block.cursorColumn;
+			return view;
+		}
+
+		void restoreUndoBlock(const MRTextBufferModel::UndoViewState &view) {
+			if (editor == nullptr) return;
+			MRFEBlockGeometry block;
+			block.mode = static_cast<MRFEBlockMode>(view.blockMode);
+			block.anchor = view.blockAnchor;
+			block.cursor = view.blockEnd;
+			block.anchorLine = view.blockAnchorLine;
+			block.cursorLine = view.blockEndLine;
+			block.anchorColumn = view.blockAnchorColumn;
+			block.cursorColumn = view.blockEndColumn;
+			mBlockOps.setCommittedBlock(*editor, block);
 		}
 
 		void refreshBlockVisual() {

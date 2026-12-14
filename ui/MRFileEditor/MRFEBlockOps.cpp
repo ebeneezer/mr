@@ -628,6 +628,13 @@ std::size_t nextTextCharOffset(const std::string &text, std::size_t pos) noexcep
 	return std::min(text.size(), pos + std::max<std::size_t>(step, 1));
 }
 
+std::size_t firstTransferCell(const MRTextBufferModel &model, std::size_t start, std::string_view inserted) {
+	// An initial LF can complete the destination's CR. The byte boundary
+	// inside that pair has no display cell. Retain the exact payload range.
+	const bool joinsCR = inserted.front() == '\n' && start != 0 && model.charAt(start - 1) == '\r';
+	return start + (joinsCR ? 1 : 0);
+}
+
 std::size_t overwriteEndForStreamPayload(const MRTextBufferModel &model, std::size_t start, std::size_t payloadSize) {
 	// nextTextCharOffset reads up to four bytes for each overwrite step.
 	const std::size_t available = model.lineEnd(start) - start;
@@ -695,22 +702,23 @@ void commitColumnCorners(MRFEBlockGeometry &block) {
 MRFEBlockGeometry placeColumnRows(std::string &text, const std::vector<std::size_t> &starts, std::size_t targetLine, int destCol,
                                   const std::vector<char> &payload, const std::vector<std::size_t> &rowEnds, std::size_t rowCount,
                                   std::size_t width, bool insertMode,
-                                  const std::string &separator, MRTextBufferModel::StagedTransaction *transaction) {
+                                  const std::string &separator, MRTextBufferModel::StagedTransaction *transaction, std::size_t targetOffset) {
 	MRFEBlockGeometry block;
 	block.line1 = targetLine;
 	block.line2 = targetLine + rowCount - 1;
 	block.col1 = destCol;
 	block.col2 = destCol + static_cast<int>(width);
 
-	// The line table addresses the unchanged input. Each staged operation
-	// addresses the output of the preceding one. A local move commits once.
+	// A staged transfer has only the affected rows. A local move uses the
+	// whole intermediate text. Output offsets are absolute in both cases.
 	const MREditSetupSettings settings = configuredEditSetupSettings();
-	std::size_t output = starts[targetLine];
-	std::size_t end = output;
+	const std::size_t first = transaction ? 0 : targetLine;
+	std::size_t output = targetOffset;
+	std::size_t end = starts[first];
 	std::string moved;
 	std::size_t payloadStart = 0;
 	for (std::size_t row = 0; row < rowCount; ++row) {
-		const std::size_t line = targetLine + row;
+		const std::size_t line = first + row;
 		const std::size_t start = line < starts.size() ? starts[line] : text.size();
 		if (row != 0) {
 			if (line < starts.size()) {
@@ -1273,7 +1281,7 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 			if (!joins) starts.push_back(finalText.size());
 		}
 		targetGeometry = placeColumnRows(finalText, starts, targetLine, destCol, payloadStorage, columnRowEnds, rowCount, width,
-		                                 editor.insertModeEnabled(), lineSeparator, nullptr);
+		                                 editor.insertModeEnabled(), lineSeparator, nullptr, starts[targetLine]);
 		cursor = targetGeometry.rangeStart;
 		break;
 	}
@@ -1644,18 +1652,22 @@ bool MRFEBlockOps::setCommittedStream(MRFileEditor &editor, std::size_t start, s
 }
 
 bool MRFEBlockOps::setCommittedBlock(MRFileEditor &editor, MRFEBlockMode mode, std::size_t anchor, std::size_t cursor, int anchorColumn, int cursorColumn) {
-	if (mode == MRFEBlockMode::None) return false;
-	mGeometry = MRFEBlockGeometry();
-	mGeometry.mode = mode;
+	MRFEBlockGeometry block;
+	block.mode = mode;
+	block.anchor = anchor;
+	block.cursor = cursor;
+	block.anchorLine = editor.lineIndexOfOffset(anchor);
+	block.cursorLine = editor.lineIndexOfOffset(cursor);
+	block.anchorColumn = anchorColumn >= 0 ? anchorColumn : std::max(0, static_cast<int>(editor.columnOfOffset(anchor)));
+	block.cursorColumn = cursorColumn >= 0 ? cursorColumn : std::max(0, static_cast<int>(editor.columnOfOffset(cursor)));
+	return setCommittedBlock(editor, block);
+}
+
+bool MRFEBlockOps::setCommittedBlock(MRFileEditor &editor, const MRFEBlockGeometry &block) {
+	if (block.mode == MRFEBlockMode::None) return false;
+	mGeometry = block;
 	mGeometry.status = MRFEBlockStatus::Committed;
-	mGeometry.hidden = false;
 	mGeometry.documentVersion = editor.documentVersion();
-	mGeometry.anchor = anchor;
-	mGeometry.cursor = cursor;
-	mGeometry.anchorLine = editor.lineIndexOfOffset(anchor);
-	mGeometry.cursorLine = editor.lineIndexOfOffset(cursor);
-	mGeometry.anchorColumn = anchorColumn >= 0 ? anchorColumn : std::max(0, static_cast<int>(editor.columnOfOffset(anchor)));
-	mGeometry.cursorColumn = cursorColumn >= 0 ? cursorColumn : std::max(0, static_cast<int>(editor.columnOfOffset(cursor)));
 	normalize(editor);
 	if (blockGeometryIsEmpty(mGeometry)) {
 		clear(editor);
@@ -1732,8 +1744,7 @@ bool MRFEBlockOps::insertTransferMessage(MRFileEditor &editor, const TransferMes
 	const bool isMove = message.mode == TransferMode::Move;
 	const char *operationError = isMove ? "Unable to move block." : "Unable to copy block.";
 	MRTextBufferModel::StagedTransaction transaction(editor.readSnapshot(), isMove ? "move-block" : "copy-block");
-	std::string working;
-	std::vector<std::size_t> starts;
+	const bool crossWindow = message.sourceWindowId != message.targetWindowId;
 	std::size_t cursor = editor.cursorOffset();
 	std::size_t rangeStart = cursor;
 	std::size_t rangeEnd = cursor;
@@ -1754,23 +1765,26 @@ bool MRFEBlockOps::insertTransferMessage(MRFileEditor &editor, const TransferMes
 	switch (message.blockMode) {
 	case MRFEBlockMode::Stream: {
 		const int paddingColumns = editor.paddingColumnsBeforeInsertAtCursor();
-		MRFEArenaAllocator insertArena;
-
-		rangeStart = editor.cursorOffset();
-		if (paddingColumns > 0) static_cast<void>(insertArena.appendFill(static_cast<std::size_t>(paddingColumns), ' '));
-		static_cast<void>(insertArena.append(payload));
-		if (editor.insertModeEnabled())
-			transaction.insert(rangeStart, insertArena.view());
-		else {
-			rangeEnd = overwriteEndForStreamPayload(editor.bufferModel(), rangeStart, insertArena.size());
-			transaction.replace(MRTextBufferModel::Range(rangeStart, rangeEnd), insertArena.view());
+		std::string padded;
+		std::string_view inserted = payload;
+		if (paddingColumns > 0) {
+			padded.reserve(static_cast<std::size_t>(paddingColumns) + payload.size());
+			padded.assign(static_cast<std::size_t>(paddingColumns), ' ');
+			padded.append(payload);
+			inserted = padded;
 		}
-		cursor = rangeStart + insertArena.size();
+		if (editor.insertModeEnabled())
+			transaction.insert(rangeStart, inserted);
+		else {
+			rangeEnd = overwriteEndForStreamPayload(editor.bufferModel(), rangeStart, inserted.size());
+			transaction.replace(MRTextBufferModel::Range(rangeStart, rangeEnd), inserted);
+		}
+		cursor = crossWindow ? firstTransferCell(editor.bufferModel(), rangeStart, inserted) + paddingColumns : rangeStart + inserted.size();
+		rangeStart += static_cast<std::size_t>(paddingColumns);
 		if (!editor.applyStagedTransaction(transaction, cursor, cursor, cursor, true).applied()) {
 			if (errorText != nullptr) *errorText = operationError;
 			return false;
 		}
-		rangeStart += static_cast<std::size_t>(std::max(0, paddingColumns));
 		return setCommittedStream(editor, rangeStart, rangeStart + payload.size());
 	}
 	case MRFEBlockMode::Line: {
@@ -1786,8 +1800,7 @@ bool MRFEBlockOps::insertTransferMessage(MRFileEditor &editor, const TransferMes
 			if (message.rowCount == 0) rangeEnd = model.length();
 			transaction.replace(MRTextBufferModel::Range(rangeStart, rangeEnd), payload);
 		}
-		rangeEnd = rangeStart + payload.size();
-		cursor = rangeEnd;
+		cursor = crossWindow ? firstTransferCell(model, rangeStart, payload) : rangeStart + payload.size();
 		if (!editor.applyStagedTransaction(transaction, cursor, cursor, cursor, true).applied()) {
 			if (errorText != nullptr) *errorText = operationError;
 			return false;
@@ -1804,21 +1817,30 @@ bool MRFEBlockOps::insertTransferMessage(MRFileEditor &editor, const TransferMes
 		return true;
 	}
 	case MRFEBlockMode::Column: {
-		working = editor.snapshotText();
-		starts = lineStartsForText(working);
-		const std::size_t targetLine = lineIndexForOffset(starts, editor.cursorOffset());
 		const std::size_t rowCount = message.rowCount;
 		const std::size_t width = message.columnWidth;
 		const int destCol = std::max(0, editor.displayedCursorColumn());
-		const std::string lineSeparator = lineSeparatorForText(working);
 
 		if (rowCount == 0 || width == 0 || rowCount > message.payload.size() / width ||
 		    (!message.columnRowEnds.empty() && message.columnRowEnds.size() != rowCount)) {
 			if (errorText != nullptr) *errorText = "Column block payload geometry is invalid.";
 			return false;
 		}
+		// Finish the index before each replacement fragments the destination.
+		// A column edit preserves all existing line breaks.
+		const auto &model = editor.bufferModel();
+		const std::size_t lineCount = model.lineCount();
+		const std::size_t targetLine = model.lineIndex(cursor);
+		const std::size_t targetOffset = model.lineStartByIndex(targetLine);
+		const std::size_t available = lineCount - targetLine;
+		const std::size_t limit = rowCount < available ? model.lineStartByIndex(targetLine + rowCount) : model.length();
+		std::string working = model.document().rangeText({targetOffset, limit});
+		const auto starts = lineStartsForText(working);
+		std::string separator;
+		if (rowCount > available)
+			separator = lineCount > 1 ? model.document().rangeText({model.lineEnd(0), model.nextLine(0)}) : "\n";
 		const MRFEBlockGeometry target = placeColumnRows(working, starts, targetLine, destCol, message.payload, message.columnRowEnds,
-		                                                 rowCount, width, editor.insertModeEnabled(), lineSeparator, &transaction);
+		                                                 rowCount, width, editor.insertModeEnabled(), separator, &transaction, targetOffset);
 		cursor = target.rangeStart;
 		if (!editor.applyStagedTransaction(transaction, cursor, cursor, cursor, true).applied()) {
 			if (errorText != nullptr) *errorText = operationError;

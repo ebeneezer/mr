@@ -175,6 +175,41 @@ template <class Doc> std::size_t localCountLineBreaksForDoc(const Doc &doc, Offs
 	return piecewiseCountLineBreaksInRange(doc, start, end);
 }
 
+// Walk the gap from a checkpoint in one pass. Calling nextLine for every
+// row would locate the same pieces again for each delimiter.
+template <class Doc> Offset advanceAcrossPieces(const Doc &doc, Offset cursor, std::size_t lines) noexcept {
+	Offset logical = 0;
+	bool pendingCR = false;
+	for (std::size_t i = 0; i < doc.pieceCount(); ++i) {
+		const PieceChunkView chunk = doc.pieceChunk(i);
+		if (chunk.length == 0) continue;
+		const Offset start = logical;
+		logical += chunk.length;
+		if (logical <= cursor) continue;
+		Offset pos = cursor > start ? cursor - start : 0;
+		if (pendingCR) {
+			if (chunk.data[0] == '\n') ++pos;
+			if (lines == 0) return start + pos;
+			pendingCR = false;
+		}
+		while (pos < chunk.length) {
+			const Offset end = directFindNextLineBreak(chunk.data, chunk.length, pos);
+			if (end == chunk.length) break;
+			pos = end + 1;
+			--lines;
+			if (chunk.data[end] == '\r') {
+				if (pos == chunk.length) {
+					pendingCR = true;
+					break;
+				}
+				if (chunk.data[pos] == '\n') ++pos;
+			}
+			if (lines == 0) return start + pos;
+		}
+	}
+	return doc.length();
+}
+
 template <class Doc> Offset localInterpolatedLineStartByIndex(const Doc &doc, std::size_t index, const std::vector<LineIndexCheckpoint> &checkpoints, bool lazyComplete, std::size_t lazyTotalLineCount) noexcept {
 	if (checkpoints.empty()) return 0;
 	if (lazyComplete && index >= lazyTotalLineCount) index = lazyTotalLineCount > 0 ? lazyTotalLineCount - 1 : 0;
@@ -226,6 +261,7 @@ template <class Doc> Offset localInterpolatedLineStartByIndex(const Doc &doc, st
 		line += advanced;
 	}
 
+	if (line < index && doc.pieceCount() > 1) return advanceAcrossPieces(doc, cursor, index - line);
 	while (line < index) {
 		const Offset next = doc.nextLine(cursor);
 		if (next <= cursor) break;
