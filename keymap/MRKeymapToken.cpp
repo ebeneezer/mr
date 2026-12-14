@@ -66,6 +66,12 @@ constexpr std::array namedKeys{
     NamedKeySpec{"MouseButtonMiddle", MRKeymapBaseKey::MouseButtonMiddle},
 };
 
+static_assert([] {
+	for (std::size_t i = 0; i < namedKeys.size(); ++i)
+		if (static_cast<std::size_t>(namedKeys[i].key) != i + 1) return false;
+	return namedKeys.size() == static_cast<std::size_t>(MRKeymapBaseKey::MouseButtonMiddle);
+}());
+
 constexpr std::array aliasKeys{
     AliasKeySpec{"PGUP", MRKeymapBaseKey::PageUp, 0}, AliasKeySpec{"PGDN", MRKeymapBaseKey::PageDown, 0}, AliasKeySpec{"INS", MRKeymapBaseKey::Insert, 0}, AliasKeySpec{"DEL", MRKeymapBaseKey::Delete, 0}, AliasKeySpec{"GREY+", MRKeymapBaseKey::KeypadPlus, 0}, AliasKeySpec{"GREY-", MRKeymapBaseKey::KeypadMinus, 0}, AliasKeySpec{"GREY*", MRKeymapBaseKey::KeypadMultiply, 0}, AliasKeySpec{"GREYENTER", MRKeymapBaseKey::KeypadEnter, 0}, AliasKeySpec{"SPACE", MRKeymapBaseKey::Printable, ' '}, AliasKeySpec{"MINUS", MRKeymapBaseKey::Printable, '-'}, AliasKeySpec{"EQUAL", MRKeymapBaseKey::Printable, '='}, AliasKeySpec{"MSUP", MRKeymapBaseKey::MouseUp, 0}, AliasKeySpec{"MSDN", MRKeymapBaseKey::MouseDown, 0}, AliasKeySpec{"MSLF", MRKeymapBaseKey::MouseLeft, 0}, AliasKeySpec{"MSRT", MRKeymapBaseKey::MouseRight, 0}, AliasKeySpec{"BTN0", MRKeymapBaseKey::MouseButtonLeft, 0}, AliasKeySpec{"BTN1", MRKeymapBaseKey::MouseButtonRight, 0}, AliasKeySpec{"BTN2", MRKeymapBaseKey::MouseButtonMiddle, 0},
 };
@@ -74,14 +80,14 @@ constexpr std::array combinedModifiers{
     CombinedModifierSpec{"SUPERCTRLALTSHIFT", kSuperBit | kCtrlBit | kAltBit | kShiftBit}, CombinedModifierSpec{"SUPERCTRLALTSHFT", kSuperBit | kCtrlBit | kAltBit | kShiftBit}, CombinedModifierSpec{"SUPERCTRLSHIFT", kSuperBit | kCtrlBit | kShiftBit}, CombinedModifierSpec{"SUPERCTRLSHFT", kSuperBit | kCtrlBit | kShiftBit}, CombinedModifierSpec{"SUPERALTSHIFT", kSuperBit | kAltBit | kShiftBit}, CombinedModifierSpec{"SUPERALTSHFT", kSuperBit | kAltBit | kShiftBit}, CombinedModifierSpec{"SUPERCTRLALT", kSuperBit | kCtrlBit | kAltBit}, CombinedModifierSpec{"SUPERCTRL", kSuperBit | kCtrlBit}, CombinedModifierSpec{"SUPERALT", kSuperBit | kAltBit}, CombinedModifierSpec{"SUPERSHIFT", kSuperBit | kShiftBit}, CombinedModifierSpec{"SUPERSHFT", kSuperBit | kShiftBit}, CombinedModifierSpec{"SUPER", kSuperBit}, CombinedModifierSpec{"CTRLALTSHFT", kCtrlBit | kAltBit | kShiftBit}, CombinedModifierSpec{"CTRLSHIFT", kCtrlBit | kShiftBit}, CombinedModifierSpec{"CTRLSHFT", kCtrlBit | kShiftBit}, CombinedModifierSpec{"ALTSHIFT", kAltBit | kShiftBit}, CombinedModifierSpec{"ALTSHFT", kAltBit | kShiftBit}, CombinedModifierSpec{"CTRLALT", kCtrlBit | kAltBit}, CombinedModifierSpec{"CTRL", kCtrlBit}, CombinedModifierSpec{"ALT", kAltBit}, CombinedModifierSpec{"SHIFT", kShiftBit}, CombinedModifierSpec{"SHFT", kShiftBit},
 };
 
-std::string trimAscii(std::string_view text) {
+std::string_view trimAscii(std::string_view text) noexcept {
 	std::size_t first = 0;
 	while (first < text.size() && std::isspace(static_cast<unsigned char>(text[first])) != 0)
 		++first;
 	std::size_t last = text.size();
 	while (last > first && std::isspace(static_cast<unsigned char>(text[last - 1])) != 0)
 		--last;
-	return std::string(text.substr(first, last - first));
+	return text.substr(first, last - first);
 }
 
 std::string upperAscii(std::string_view text) {
@@ -101,8 +107,12 @@ std::optional<MRKeymapToken> parseKeyName(std::string_view keyText, std::uint8_t
 		return MRKeymapToken(MRKeymapBaseKey::Printable, modifiers, printable);
 	}
 
-	for (const NamedKeySpec &entry : namedKeys)
-		if (upper == upperAscii(entry.canonicalName)) return MRKeymapToken(entry.key, modifiers);
+	for (const NamedKeySpec &entry : namedKeys) {
+		if (upper.size() != entry.canonicalName.size()) continue;
+		std::size_t i = 0;
+		while (i < upper.size() && upper[i] == std::toupper(static_cast<unsigned char>(entry.canonicalName[i]))) ++i;
+		if (i == upper.size()) return MRKeymapToken(entry.key, modifiers);
+	}
 
 	for (const AliasKeySpec &entry : aliasKeys)
 		if (upper == entry.alias) return MRKeymapToken(entry.key, modifiers, entry.printable);
@@ -149,26 +159,33 @@ std::optional<MRKeymapToken> parseLegacyCombined(std::string_view inner) {
 }
 
 std::string_view canonicalName(MRKeymapBaseKey key) noexcept {
-	for (const NamedKeySpec &entry : namedKeys)
-		if (entry.key == key) return entry.canonicalName;
-	return {};
+	const std::size_t index = static_cast<std::size_t>(key) - 1;
+	return index < namedKeys.size() ? namedKeys[index].canonicalName : std::string_view();
 }
 } // namespace
 
 std::optional<MRKeymapToken> MRKeymapToken::parse(std::string_view text) {
-	const std::string trimmed = trimAscii(text);
+	const std::string_view trimmed = trimAscii(text);
 	if (trimmed.size() < 3 || trimmed.front() != '<' || trimmed.back() != '>') return std::nullopt;
 
 	const std::string_view inner(trimmed.data() + 1, trimmed.size() - 2);
 	if (inner.empty()) return std::nullopt;
 	if (inner.size() == 1 && std::isprint(static_cast<unsigned char>(inner.front())) != 0) return MRKeymapToken(MRKeymapBaseKey::Printable, 0, inner.front());
-	if (const auto token = parsePlusSeparated(inner)) return token;
+	if (inner.find('+') != std::string_view::npos) {
+		if (const auto token = parsePlusSeparated(inner)) return token;
+	}
 	if (const auto token = parseKeyName(inner, 0)) return token;
 	return parseLegacyCombined(inner);
 }
 
 std::string MRKeymapToken::toString() const {
-	std::string text = "<";
+	std::string text;
+	appendTo(text);
+	return text;
+}
+
+void MRKeymapToken::appendTo(std::string &text) const {
+	text += '<';
 	bool needPlus = false;
 	if (hasModifier(MRKeymapModifier::Super)) {
 		text += "Super";
@@ -204,5 +221,4 @@ std::string MRKeymapToken::toString() const {
 		text += canonicalName(baseKeyValue);
 
 	text += '>';
-	return text;
 }

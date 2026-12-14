@@ -51,6 +51,7 @@
 #include <span>
 #include <string>
 #include <sys/stat.h>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -187,20 +188,20 @@ std::string unescapeMrmacSingleQuotedLiteral(const std::string &value) {
 }
 
 bool validateKeymapFileVersion(const std::string &source, bool &upgradeRequired, std::string &errorText) {
-	static const std::regex assignmentPattern("(?:MRSETUP\\s*\\(\\s*'((?:''|[^'])*)'\\s*,\\s*'((?:''|[^'])*)'\\s*\\)|([A-Z_][A-Z0-9_]*)\\s*\\(\\s*'((?:''|[^'])*)'\\s*\\))", std::regex::icase);
+	static const std::regex assignmentPattern("(?:MRSETUP\\s*\\(\\s*'([^']*(?:''[^']*)*)'\\s*,\\s*'([^']*(?:''[^']*)*)'\\s*\\)|([A-Z_][A-Z0-9_]*)\\s*\\(\\s*'([^']*(?:''[^']*)*)'\\s*\\))", std::regex::icase);
 	const std::uint64_t currentVersion = mrCurrentPersistenceVersion();
 	std::smatch match;
-	std::string remaining = source;
+	auto cursor = source.cbegin();
 	bool versionSeen = false;
 
 	upgradeRequired = false;
 	errorText.clear();
-	while (std::regex_search(remaining, match, assignmentPattern)) {
+	while (std::regex_search(cursor, source.cend(), match, assignmentPattern)) {
 		const bool mrsetupRecord = match[1].matched;
 		const std::string key = upperAscii(trimAscii(unescapeMrmacSingleQuotedLiteral(mrsetupRecord ? match[1].str() : match[3].str())));
-		const std::string value = trimAscii(unescapeMrmacSingleQuotedLiteral(mrsetupRecord ? match[2].str() : match[4].str()));
-
+		cursor = match[0].second;
 		if (key == mrKeymapVersionSetupKey()) {
+			const std::string value = trimAscii(unescapeMrmacSingleQuotedLiteral(mrsetupRecord ? match[2].str() : match[4].str()));
 			std::uint64_t parsedVersion = 0;
 
 			versionSeen = true;
@@ -214,7 +215,6 @@ bool validateKeymapFileVersion(const std::string &source, bool &upgradeRequired,
 			}
 			if (parsedVersion < currentVersion) upgradeRequired = true;
 		}
-		remaining = match.suffix().str();
 	}
 	if (!versionSeen) upgradeRequired = true;
 	return true;
@@ -390,11 +390,11 @@ std::size_t activeProfileIndex(const KeymapManagerDraft &draft) {
 	return kNoIndex;
 }
 
-KeymapManagerDraft draftFromCanonicalizedResult(const MRKeymapCanonicalizationResult &result) {
+KeymapManagerDraft draftFromCanonicalizedResult(MRKeymapCanonicalizationResult &&result) {
 	KeymapManagerDraft draft;
 
-	draft.profiles = result.profiles;
-	draft.activeProfileName = result.activeProfileName;
+	draft.profiles = std::move(result.profiles);
+	draft.activeProfileName = std::move(result.activeProfileName);
 	return draft;
 }
 
@@ -614,9 +614,9 @@ bool loadKeymapDraftFromFile(const std::string &path, KeymapManagerDraft &draft,
 	if (upgradeRequired) mrLogMessage("Keymap file version upgrade required: " + path);
 	MRKeymapLoadResult result = loadKeymapProfilesFromSettingsSource(source);
 
-	draft.profiles = result.profiles;
-	draft.activeProfileName = result.activeProfileName;
-	if (diagnosticsOut != nullptr) *diagnosticsOut = result.diagnostics;
+	draft.profiles = std::move(result.profiles);
+	draft.activeProfileName = std::move(result.activeProfileName);
+	if (diagnosticsOut != nullptr) *diagnosticsOut = std::move(result.diagnostics);
 	mrLogMessage("Keymap file loaded from '" + path + "'.");
 	mrLogMessage(summarizeDraftForLog(draft));
 	errorText.clear();
@@ -632,11 +632,11 @@ KeymapManagerDraft canonicalizedDraftForComparison(const KeymapManagerDraft &dra
 }
 
 void applyCommitCanonicalization(KeymapManagerDraft &draft, std::string_view operation) {
-	const MRKeymapCanonicalizationResult canonicalized = canonicalizeDraftForCommit(draft);
+	MRKeymapCanonicalizationResult canonicalized = canonicalizeDraftForCommit(draft);
 	const std::string summary = summarizeKeymapDiagnosticsForMessageLine(canonicalized.diagnostics, operation);
 
 	logKeymapDiagnostics(operation, canonicalized.profiles, canonicalized.diagnostics);
-	draft = draftFromCanonicalizedResult(canonicalized);
+	draft = draftFromCanonicalizedResult(std::move(canonicalized));
 	if (!summary.empty()) postDialogError(summary);
 }
 

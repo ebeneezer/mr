@@ -61,6 +61,7 @@ class MRKeymapToken final {
 
 	[[nodiscard]] static std::optional<MRKeymapToken> parse(std::string_view text);
 	[[nodiscard]] std::string toString() const;
+	void appendTo(std::string &text) const;
 	[[nodiscard]] MRKeymapBaseKey baseKey() const noexcept {
 		return baseKeyValue;
 	}

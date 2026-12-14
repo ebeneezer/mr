@@ -31,7 +31,7 @@ constexpr std::string_view kBindingContextMember = "CONTEXT";
 constexpr std::string_view kBindingTypeMember = "TYPE";
 constexpr std::string_view kBindingTargetMember = "TARGET";
 constexpr std::string_view kBindingSequenceMember = "SEQUENCE";
-const char *const kAssignmentPattern = "(?:MRSETUP\\s*\\(\\s*'([^']+)'\\s*,\\s*'((?:''|[^'])*)'\\s*\\)|([A-Z_][A-Z0-9_]*)\\s*\\(\\s*'((?:''|[^'])*)'\\s*\\))";
+const char *const kAssignmentPattern = "(?:MRSETUP\\s*\\(\\s*'([^']+)'\\s*,\\s*'([^']*(?:''[^']*)*)'\\s*\\)|([A-Z_][A-Z0-9_]*)\\s*\\(\\s*'([^']*(?:''[^']*)*)'\\s*\\))";
 
 struct PayloadMember {
 	std::string key;
@@ -174,11 +174,10 @@ std::string summarizeMacroBindingError(std::string_view message) {
 }
 
 bool bindingHasMacroError(const MRKeymapBindingRecord &binding, std::string &errorText, std::map<std::string, MacroBindingFileValidation> &cache) {
-	const std::string filePart = macroSpecFilePart(binding.target.target);
-	const std::string macroPart = macroSpecMacroPart(binding.target.target);
-
 	errorText.clear();
 	if (binding.target.type != MRKeymapBindingType::Macro) return false;
+	const std::string filePart = macroSpecFilePart(binding.target.target);
+	const std::string macroPart = macroSpecMacroPart(binding.target.target);
 	if (filePart.empty()) {
 		errorText = "Macro target has no file qualifier.";
 		return true;
@@ -206,8 +205,16 @@ bool isSequencePrefix(const MRKeymapSequence &prefix, const MRKeymapSequence &se
 	return true;
 }
 
-bool hasSequencePrefixCollision(const MRKeymapBindingRecord &lhs, const MRKeymapBindingRecord &rhs) {
-	return lhs.context == rhs.context && (isSequencePrefix(lhs.sequence, rhs.sequence) || isSequencePrefix(rhs.sequence, lhs.sequence));
+bool bindingSequenceLess(const MRKeymapBindingRecord *left, const MRKeymapBindingRecord *right) noexcept {
+	if (left->context != right->context) return left->context < right->context;
+	const auto a = left->sequence.tokens();
+	const auto b = right->sequence.tokens();
+	for (std::size_t i = 0; i < std::min(a.size(), b.size()); ++i) {
+		if (a[i].baseKey() != b[i].baseKey()) return a[i].baseKey() < b[i].baseKey();
+		if (a[i].modifiers() != b[i].modifiers()) return a[i].modifiers() < b[i].modifiers();
+		if (a[i].printableKey() != b[i].printableKey()) return a[i].printableKey() < b[i].printableKey();
+	}
+	return a.size() < b.size();
 }
 
 std::size_t findProfileIndex(std::span<const MRKeymapProfile> profiles, std::string_view name) {
@@ -254,99 +261,61 @@ std::string unescapeMrmacSingleQuotedLiteral(std::string_view value) {
 	return out;
 }
 
-std::string escapeSingleQuotedLiteral(std::string_view value) {
-	std::string out;
-
-	out.reserve(value.size() + 8);
-	for (const char ch : value) {
-		if (ch == '\'') out += "''";
-		else
-			out.push_back(ch);
-	}
-	return out;
-}
-
 std::string describeBindingLocation(std::size_t bindingIndex) {
 	if (bindingIndex == kNoIndex) return "payload";
 	return "binding payload";
 }
 
-std::string escapePayloadQuotedString(std::string_view value) {
-	std::string escaped;
-
-	escaped.reserve(value.size() + 8);
-	for (const char ch : value)
+// Both source formats enclose the payload in an MRMac single-quoted literal.
+void appendQuotedPayloadValue(std::string &source, std::string_view value) {
+	std::size_t start = 0;
+	for (std::size_t i = 0; i < value.size(); ++i) {
+		const char ch = value[i];
+		if (ch != '"' && ch != '\\' && ch != '\'' && ch != '\n' && ch != '\r' && ch != '\t') continue;
+		source.append(value.substr(start, i - start));
 		switch (ch) {
-			case '"':
-				escaped += "\\\"";
-				break;
-			case '\\':
-				escaped += "\\\\";
-				break;
-			case '\n':
-				escaped += "\\n";
-				break;
-			case '\r':
-				escaped += "\\r";
-				break;
-			case '\t':
-				escaped += "\\t";
-				break;
-			default:
-				escaped.push_back(ch);
-				break;
+			case '"': source += "\\\""; break;
+			case '\\': source += "\\\\"; break;
+			case '\'': source += "''"; break;
+			case '\n': source += "\\n"; break;
+			case '\r': source += "\\r"; break;
+			case '\t': source += "\\t"; break;
 		}
-	return escaped;
-}
-
-std::string escapeMrmacSingleQuotedLiteral(std::string_view value) {
-	std::string escaped;
-
-	escaped.reserve(value.size() + 4);
-	for (const char ch : value) {
-		escaped.push_back(ch);
-		if (ch == '\'') escaped.push_back('\'');
+		start = i + 1;
 	}
-	return escaped;
+	source.append(value.substr(start));
 }
 
-void appendQuotedPayloadMember(std::string &payload, std::string_view key, std::string_view value) {
-	if (!payload.empty()) payload.push_back(' ');
-	payload += key;
-	payload += "=\"";
-	payload += escapePayloadQuotedString(value);
-	payload.push_back('"');
-}
-
-void appendAtomPayloadMember(std::string &payload, std::string_view key, std::string_view value) {
-	if (!payload.empty()) payload.push_back(' ');
-	payload += key;
-	payload.push_back('=');
-	payload += value;
-}
-
-std::string serializeProfilePayload(const MRKeymapProfile &profile) {
-	std::string payload;
-
-	appendQuotedPayloadMember(payload, "name", profile.name);
-	appendQuotedPayloadMember(payload, "description", profile.description);
-	return payload;
-}
-
-std::string serializeBindingPayload(const MRKeymapBindingRecord &binding) {
-	std::string payload;
-
-	appendQuotedPayloadMember(payload, "name", binding.profileName);
-	appendAtomPayloadMember(payload, "context", keymapContextName(binding.context));
-	appendAtomPayloadMember(payload, "type", keymapBindingTypeName(binding.target.type));
-	appendQuotedPayloadMember(payload, "target", binding.target.target);
-	appendQuotedPayloadMember(payload, "sequence", binding.sequence.toString());
-	appendQuotedPayloadMember(payload, "description", binding.description);
-	return payload;
-}
-
-std::string serializeMrsetupRecord(std::string_view key, std::string_view payload) {
-	return "MRSETUP('" + std::string(key) + "', '" + escapeMrmacSingleQuotedLiteral(payload) + "');\n";
+void appendKeymapRecords(std::string &source, std::span<const MRKeymapProfile> profiles, std::string_view activeProfileName, bool settings) {
+	for (const MRKeymapProfile &profile : profiles) {
+		source += settings ? "MRSETUP('KEYMAP_PROFILE', 'name=\"" : "KEYMAP_PROFILE('name=\"";
+		appendQuotedPayloadValue(source, profile.name);
+		source += "\" description=\"";
+		appendQuotedPayloadValue(source, profile.description);
+		source += "\"');\n";
+	}
+	for (const MRKeymapProfile &profile : profiles) {
+		for (const MRKeymapBindingRecord &binding : profile.bindings) {
+			source += settings ? "MRSETUP('KEYMAP_BIND', 'name=\"" : "KEYMAP_BIND('name=\"";
+			appendQuotedPayloadValue(source, binding.profileName);
+			source += "\" context=";
+			source += keymapContextName(binding.context);
+			source += " type=";
+			source += keymapBindingTypeName(binding.target.type);
+			source += " target=\"";
+			appendQuotedPayloadValue(source, binding.target.target);
+			source += "\" sequence=\"";
+			appendQuotedPayloadValue(source, binding.sequence.toString());
+			source += "\" description=\"";
+			appendQuotedPayloadValue(source, binding.description);
+			source += "\"');\n";
+		}
+	}
+	if (!trimAscii(std::string(activeProfileName)).empty()) {
+		source += settings ? "MRSETUP('ACTIVE_KEYMAP_PROFILE', 'name=\"" : "ACTIVE_KEYMAP_PROFILE('name=\"";
+		appendQuotedPayloadValue(source, activeProfileName);
+		source += "\"');\n";
+	}
 }
 
 std::vector<MRKeymapDiagnostic> parsePayloadMembers(std::string_view payload, std::vector<PayloadMember> &members, std::size_t profileIndex, std::size_t bindingIndex) {
@@ -472,6 +441,18 @@ std::vector<MRKeymapDiagnostic> validateKeymapProfile(const MRKeymapProfile &pro
 
 	if (profile.name.empty()) diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::UnknownProfile, MRKeymapDiagnosticSeverity::Error, profileIndex, kNoIndex, "Profile name must not be empty."));
 
+	// Link equal sequences in source order so validation still emits every
+	// duplicate and collision at its original position among diagnostics.
+	std::vector<const MRKeymapBindingRecord *> order;
+	order.reserve(profile.bindings.size());
+	for (const MRKeymapBindingRecord &binding : profile.bindings) order.push_back(&binding);
+	std::stable_sort(order.begin(), order.end(), bindingSequenceLess);
+	std::vector<std::size_t> next(order.size(), kNoIndex);
+	for (std::size_t i = 1; i < order.size(); ++i) {
+		if (order[i - 1]->context == order[i]->context && order[i - 1]->sequence == order[i]->sequence)
+			next[order[i - 1] - profile.bindings.data()] = order[i] - profile.bindings.data();
+	}
+
 	for (std::size_t i = 0; i < profile.bindings.size(); ++i) {
 		const MRKeymapBindingRecord &binding = profile.bindings[i];
 		if (binding.profileName != profile.name) diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::ProfileNameMismatch, MRKeymapDiagnosticSeverity::Error, profileIndex, i, "Binding profile name does not match owning profile."));
@@ -488,7 +469,7 @@ std::vector<MRKeymapDiagnostic> validateKeymapProfile(const MRKeymapProfile &pro
 				break;
 		}
 
-		for (std::size_t j = i + 1; j < profile.bindings.size(); ++j) {
+		for (std::size_t j = next[i]; j != kNoIndex; j = next[j]) {
 			const MRKeymapBindingRecord &other = profile.bindings[j];
 			if (sameBindingIdentity(binding, other)) diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::DuplicateBinding, MRKeymapDiagnosticSeverity::Warning, profileIndex, j, "Binding is duplicated in the same profile."));
 			else if (sameDispatchSlot(binding, other))
@@ -537,12 +518,12 @@ MRKeymapCanonicalizationResult canonicalizeKeymapProfiles(std::span<const MRKeym
 
 	for (std::size_t profileIndex = 0; profileIndex < result.profiles.size(); ++profileIndex) {
 		MRKeymapProfile &profile = result.profiles[profileIndex];
-		std::vector<MRKeymapBindingRecord> cleanedBindings;
+		std::vector<MRKeymapBindingRecord *> accepted;
+		accepted.reserve(profile.bindings.size());
 
 		for (std::size_t bindingIndex = 0; bindingIndex < profile.bindings.size(); ++bindingIndex) {
-			const MRKeymapBindingRecord &binding = profile.bindings[bindingIndex];
+			MRKeymapBindingRecord &binding = profile.bindings[bindingIndex];
 			std::string macroError;
-			bool dropBinding = false;
 
 			if (mode == MRKeymapCanonicalizationMode::UntrustedIngress) {
 				if (binding.profileName != profile.name) {
@@ -571,29 +552,39 @@ MRKeymapCanonicalizationResult canonicalizeKeymapProfiles(std::span<const MRKeym
 				continue;
 			}
 
-			for (MRKeymapBindingRecord &existing : cleanedBindings)
-				if (sameBindingIdentity(existing, binding)) {
-					existing = binding;
-					dropBinding = true;
-					break;
-				}
-			if (dropBinding) continue;
-
-			for (const MRKeymapBindingRecord &existing : cleanedBindings) {
-				if (sameDispatchSlot(existing, binding)) {
-					result.diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::ConflictingBinding, MRKeymapDiagnosticSeverity::Error, profileIndex, bindingIndex, "colliding binding " + binding.sequence.toString() + " for " + displayBindingTarget(existing.target.target) + " & " + displayBindingTarget(binding.target.target)));
-					dropBinding = true;
-					break;
-				}
-				if (hasSequencePrefixCollision(existing, binding)) {
-					result.diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::TerminalPrefixConflict, MRKeymapDiagnosticSeverity::Error, profileIndex, bindingIndex, "terminal/prefix collision between '" + existing.sequence.toString() + "' and '" + binding.sequence.toString() + "'."));
-					dropBinding = true;
-					break;
-				}
+			// Accepted sequences are prefix-free within each context. Only the
+			// predecessor can be a shorter prefix. Longer matches form one run.
+			const auto pos = std::lower_bound(accepted.begin(), accepted.end(), &binding, bindingSequenceLess);
+			MRKeymapBindingRecord *conflict = nullptr;
+			if (pos != accepted.begin()) {
+				MRKeymapBindingRecord *previous = *(pos - 1);
+				if (previous->context == binding.context && isSequencePrefix(previous->sequence, binding.sequence)) conflict = previous;
 			}
-			if (!dropBinding) cleanedBindings.push_back(binding);
+			for (auto it = pos; it != accepted.end() && (*it)->context == binding.context; ++it) {
+				MRKeymapBindingRecord *existing = *it;
+				if (existing->sequence == binding.sequence) {
+					if (existing->profileName != binding.profileName) continue;
+					conflict = existing;
+					break;
+				}
+				if (!isSequencePrefix(binding.sequence, existing->sequence)) break;
+				if (conflict == nullptr || existing < conflict) conflict = existing;
+			}
+			if (conflict != nullptr) {
+				if (sameBindingIdentity(*conflict, binding)) conflict->description = std::move(binding.description);
+				else if (sameDispatchSlot(*conflict, binding))
+					result.diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::ConflictingBinding, MRKeymapDiagnosticSeverity::Error, profileIndex, bindingIndex, "colliding binding " + binding.sequence.toString() + " for " + displayBindingTarget(conflict->target.target) + " & " + displayBindingTarget(binding.target.target)));
+				else
+					result.diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::TerminalPrefixConflict, MRKeymapDiagnosticSeverity::Error, profileIndex, bindingIndex, "terminal/prefix collision between '" + conflict->sequence.toString() + "' and '" + binding.sequence.toString() + "'."));
+				continue;
+			}
+			// Compact the private normalized copy in input order. No resize
+			// occurs while the sorted index points into this vector.
+			MRKeymapBindingRecord &slot = profile.bindings[accepted.size()];
+			if (&slot != &binding) slot = std::move(binding);
+			accepted.insert(pos, &slot);
 		}
-		profile.bindings = std::move(cleanedBindings);
+		profile.bindings.resize(accepted.size());
 	}
 
 	if (result.activeProfileName.empty() || findProfileIndex(result.profiles, result.activeProfileName) == kNoIndex) result.activeProfileName.clear();
@@ -648,7 +639,7 @@ std::vector<MRKeymapDiagnostic> parseKeymapBindingPayload(std::string_view paylo
 	}
 	if (const PayloadMember *target = findPayloadMember(members, kBindingTargetMember)) binding.target.target = target->value;
 	if (const PayloadMember *sequence = findPayloadMember(members, kBindingSequenceMember)) {
-		if (const auto parsedSequence = MRKeymapSequence::parse(sequence->value)) binding.sequence = *parsedSequence;
+		if (auto parsedSequence = MRKeymapSequence::parse(sequence->value)) binding.sequence = std::move(*parsedSequence);
 		else
 			diagnostics.push_back(makeDiagnostic(MRKeymapDiagnosticKind::InvalidSequence, MRKeymapDiagnosticSeverity::Error, profileIndex, bindingIndex, "Binding sequence '" + sequence->value + "' is invalid."));
 	}
@@ -665,10 +656,9 @@ MRKeymapLoadResult loadKeymapProfilesFromSettingsSource(std::string_view source)
 	};
 	MRKeymapLoadResult result;
 	std::vector<ParsedBindingPayload> pendingBindings;
-	std::smatch match;
-	std::string remaining(source);
+	std::match_results<std::string_view::const_iterator> match;
 
-	while (std::regex_search(remaining, match, assignmentPattern)) {
+	while (std::regex_search(source.begin(), source.end(), match, assignmentPattern)) {
 		const bool mrsetupRecord = match[1].matched;
 		const std::string key = upperAscii(trimAscii(mrsetupRecord ? match[1].str() : match[3].str()));
 		const std::string payload = unescapeMrmacSingleQuotedLiteral(mrsetupRecord ? match[2].str() : match[4].str());
@@ -693,7 +683,7 @@ MRKeymapLoadResult loadKeymapProfilesFromSettingsSource(std::string_view source)
 			pendingBindings.push_back(std::move(parsedBinding));
 		}
 
-		remaining = match.suffix().str();
+		source.remove_prefix(match.position() + match.length());
 	}
 
 	for (ParsedBindingPayload &parsedBinding : pendingBindings) {
@@ -731,27 +721,15 @@ MRKeymapLoadResult loadKeymapProfilesFromSettingsSource(std::string_view source)
 std::string serializeKeymapProfilesToSettingsSource(std::span<const MRKeymapProfile> profiles, std::string_view activeProfileName) {
 	std::string source;
 
-	for (const MRKeymapProfile &profile : profiles)
-		source += serializeMrsetupRecord(kKeymapProfileSetupKey, serializeProfilePayload(profile));
-	for (const MRKeymapProfile &profile : profiles)
-		for (const MRKeymapBindingRecord &binding : profile.bindings)
-			source += serializeMrsetupRecord(kKeymapBindingSetupKey, serializeBindingPayload(binding));
-	if (!trimAscii(std::string(activeProfileName)).empty()) source += serializeMrsetupRecord(kActiveKeymapProfileSetupKey, "name=\"" + escapePayloadQuotedString(activeProfileName) + "\"");
+	appendKeymapRecords(source, profiles, activeProfileName, true);
 	return source;
 }
 
 std::string buildExecutableKeymapMacroSource(std::span<const MRKeymapProfile> profiles, std::string_view activeProfileName) {
-	std::string source;
-
-	source += "$MACRO MR_KEYMAP FROM EDIT;\n";
-	source += "KEYMAP_RESET();\n";
-	source += "KEYMAP_VERSION('" + escapeSingleQuotedLiteral(mrCurrentPersistenceVersionString()) + "');\n";
-	for (const MRKeymapProfile &profile : profiles)
-		source += "KEYMAP_PROFILE('" + escapeSingleQuotedLiteral(serializeProfilePayload(profile)) + "');\n";
-	for (const MRKeymapProfile &profile : profiles)
-		for (const MRKeymapBindingRecord &binding : profile.bindings)
-			source += "KEYMAP_BIND('" + escapeSingleQuotedLiteral(serializeBindingPayload(binding)) + "');\n";
-	if (!trimAscii(std::string(activeProfileName)).empty()) source += "ACTIVE_KEYMAP_PROFILE('name=\"" + escapeSingleQuotedLiteral(escapePayloadQuotedString(activeProfileName)) + "\"');\n";
+	std::string source = "$MACRO MR_KEYMAP FROM EDIT;\nKEYMAP_RESET();\nKEYMAP_VERSION('";
+	source += mrCurrentPersistenceVersionString();
+	source += "');\n";
+	appendKeymapRecords(source, profiles, activeProfileName, false);
 	source += "END_MACRO;\n";
 	return source;
 }

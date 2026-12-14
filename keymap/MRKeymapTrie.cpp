@@ -18,6 +18,7 @@ std::size_t MRKeymapTrie::contextIndex(MRKeymapContext context) noexcept {
 
 bool MRKeymapTrie::rebuild(std::span<const MRKeymapBindingRecord> bindings, std::string *errorMessage) {
 	nodes.clear();
+	nodes.reserve(bindings.size() + 1);
 	nodes.emplace_back();
 	roots.assign(kContextCount, 0);
 
@@ -33,7 +34,9 @@ bool MRKeymapTrie::rebuild(std::span<const MRKeymapBindingRecord> bindings, std:
 			roots[contextIndex(binding.context)] = nodeIndex;
 		}
 
+		bool terminalPrefix = false;
 		for (const MRKeymapToken &token : binding.sequence.tokens()) {
+			if (nodes[nodeIndex].terminal) terminalPrefix = true;
 			auto &edges = nodes[nodeIndex].edges;
 			bool found = false;
 			for (const Edge &edge : edges) {
@@ -53,11 +56,7 @@ bool MRKeymapTrie::rebuild(std::span<const MRKeymapBindingRecord> bindings, std:
 		if (node.terminal) return setTrieError(errorMessage, "Keymap trie build failed: duplicate sequence '" + binding.sequence.toString() + "'.");
 		if (!node.edges.empty()) return setTrieError(errorMessage, "Keymap trie build failed: terminal/prefix collision at '" + binding.sequence.toString() + "'.");
 
-		for (std::size_t i = 1; i < binding.sequence.size(); ++i) {
-			std::vector<MRKeymapToken> prefixTokens(binding.sequence.tokens().begin(), binding.sequence.tokens().begin() + static_cast<std::ptrdiff_t>(i));
-			Decision prefixDecision = decide(binding.context, prefixTokens);
-			if (prefixDecision.kind == DecisionKind::Matched) return setTrieError(errorMessage, "Keymap trie build failed: prefix/terminal collision at '" + binding.sequence.toString() + "'.");
-		}
+		if (terminalPrefix) return setTrieError(errorMessage, "Keymap trie build failed: prefix/terminal collision at '" + binding.sequence.toString() + "'.");
 
 		node.terminal = true;
 		node.target = binding.target;

@@ -608,33 +608,27 @@ bool mrKeyTokenFromEvent(ushort keyCode, ushort controlKeyState, std::string &ou
 		return true;
 	}
 
-	for (const ComboSpec &combo : combos)
-		for (const NamedKeySpec &entry : named)
-			if (pressed == TKey(entry.code, combo.mods)) {
-				outToken = "<";
-				outToken += combo.prefix;
-				outToken += entry.token;
-				outToken += ">";
-				return true;
-			}
-
-	for (const ComboSpec &combo : combos) {
-		for (char c = 'A'; c <= 'Z'; ++c)
-			if (pressed == TKey(static_cast<ushort>(c), combo.mods)) {
-				outToken = "<";
-				outToken += combo.prefix;
-				outToken.push_back(c);
-				outToken += ">";
-				return true;
-			}
-		for (char c = '0'; c <= '9'; ++c)
-			if (pressed == TKey(static_cast<ushort>(c), combo.mods)) {
-				outToken = "<";
-				outToken += combo.prefix;
-				outToken.push_back(c);
-				outToken += ">";
-				return true;
-			}
+	// TKey has already folded raw scan codes and left/right modifiers.
+	// These named codes are the base keys in that normalized space.
+	const bool alphanumeric = (pressed.code >= 'A' && pressed.code <= 'Z') || (pressed.code >= '0' && pressed.code <= '9');
+	const char *name = nullptr;
+	if (!alphanumeric) {
+		for (const NamedKeySpec &entry : named) {
+			if (pressed.code != entry.code) continue;
+			name = entry.token;
+			break;
+		}
+	}
+	if (alphanumeric || name != nullptr) {
+		for (const ComboSpec &combo : combos) {
+			if (pressed.mods != combo.mods) continue;
+			outToken = "<";
+			outToken += combo.prefix;
+			if (alphanumeric) outToken.push_back(static_cast<char>(pressed.code));
+			else outToken += name;
+			outToken += '>';
+			return true;
+		}
 	}
 
 	if (keyCode >= 1 && keyCode <= 26 && (controlKeyState & (kbAltShift | kbPaste)) == 0) {
@@ -664,14 +658,13 @@ bool mrKeymapTokenFromEvent(ushort keyCode, ushort controlKeyState, MRKeymapToke
 
 bool mrHandleRuntimeKeymapEvent(TEvent &event, MRKeymapContext context, MREditWindow *targetWindow) {
 	MRKeymapToken token(MRKeymapBaseKey::Esc, 0);
-	std::string tokenText;
-	char line[512];
 
 	if (event.what != evKeyDown || !mrKeymapTokenFromEvent(event.keyDown.keyCode, event.keyDown.controlKeyState, token)) return false;
-	tokenText = token.toString();
 
 	const MRKeymapResolver::Result result = runtimeKeymapResolver().resolve(context, token);
 	if (runtimeKeymapDebugEnabled()) {
+		char line[512];
+		const std::string tokenText = token.toString();
 		std::snprintf(line, sizeof(line), "KEYDBG keymap context=%s rawCode=0x%04X rawMods=0x%04X token=%s result=%s sequence=%s target=%s", runtimeKeymapContextName(context), static_cast<unsigned>(event.keyDown.keyCode), static_cast<unsigned>(event.keyDown.controlKeyState), tokenText.c_str(), keymapResultName(result.kind), result.sequenceText.c_str(), result.target.target.c_str());
 		mrLogMessage(line);
 	}

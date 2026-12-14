@@ -158,9 +158,24 @@ constexpr std::array catalogDefinitions{
 } // namespace
 
 const MRKeymapActionDefinition *MRKeymapActionCatalog::findById(std::string_view id) noexcept {
-	for (const MRKeymapActionDefinition &definition : catalogDefinitions)
-		if (definition.id == id) return &definition;
-	return nullptr;
+	// Keep the catalog in dialog order. Only the lookup positions are sorted.
+	static constexpr auto byId = [] {
+		std::array<std::size_t, catalogDefinitions.size()> order{};
+		for (std::size_t i = 0; i < order.size(); ++i) {
+			std::size_t j = i;
+			while (j > 0 && catalogDefinitions[i].id < catalogDefinitions[order[j - 1]].id) {
+				order[j] = order[j - 1];
+				--j;
+			}
+			order[j] = i;
+		}
+		return order;
+	}();
+	const auto found = std::lower_bound(byId.begin(), byId.end(), id, [](std::size_t index, std::string_view key) {
+		return catalogDefinitions[index].id < key;
+	});
+	if (found == byId.end() || catalogDefinitions[*found].id != id) return nullptr;
+	return &catalogDefinitions[*found];
 }
 
 bool MRKeymapActionCatalog::contains(std::string_view id) noexcept {

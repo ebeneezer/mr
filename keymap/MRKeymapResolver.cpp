@@ -6,8 +6,8 @@
 #include "../mrmac/vm/MRVMRuntimeState.hpp"
 #include "../mrmac/vm/MRVMValue.hpp"
 
-#include <algorithm>
 #include <mutex>
+#include <utility>
 
 namespace {
 MRKeymapResolver g_runtimeKeymapResolver;
@@ -18,45 +18,6 @@ Value pendingKeymapRoot(MRVMRuntimeKv &runtimeKv) {
 	Value keymap = runtimeKv.ensureRoot("KEYMAP");
 	Value runtime = runtimeKv.ensureChild(keymap, "runtime");
 	return runtimeKv.ensureChild(runtime, "pending");
-}
-
-std::vector<MRKeymapToken> pendingTokens(MRKeymapContext context) {
-	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
-	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
-	MRVMHashStore &store = runtimeKv.globalStore();
-	Value pending;
-	std::vector<MRKeymapToken> tokens;
-	const std::string key = std::to_string(static_cast<std::size_t>(context));
-
-	if (!runtimeKv.findRoot("KEYMAP", pending) || !runtimeKv.findChild(pending, "runtime", pending) || !runtimeKv.findChild(pending, "pending", pending) || !mrvmHashContainsValue(store, store, pending, key)) return tokens;
-	const Value stored = mrvmHashReadValue(store, store, pending, key);
-	if (stored.type != TYPE_STR_ARRAY) return tokens;
-	tokens.reserve(stored.arrayValues.size());
-	for (const Value &value : stored.arrayValues) {
-		if (value.type != TYPE_STR) continue;
-		const std::optional<MRKeymapToken> token = MRKeymapToken::parse(value.s);
-		if (token) tokens.push_back(*token);
-	}
-	return tokens;
-}
-
-void storePendingTokens(MRKeymapContext context, const std::vector<MRKeymapToken> &tokens) {
-	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
-	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
-	MRVMHashStore &store = runtimeKv.globalStore();
-	const Value pending = pendingKeymapRoot(runtimeKv);
-	const std::string key = std::to_string(static_cast<std::size_t>(context));
-
-	if (tokens.empty()) {
-		if (mrvmHashContainsValue(store, store, pending, key)) mrvmHashEraseValue(store, store, pending, key);
-		return;
-	}
-	Value stored = mrvmMakeArrayValue(TYPE_STR);
-	stored.globalStorage = true;
-	stored.arrayValues.reserve(tokens.size());
-	for (const MRKeymapToken &token : tokens)
-		stored.arrayValues.push_back(mrvmMakeString(token.toString()));
-	mrvmHashWriteValue(store, store, pending, key, stored);
 }
 
 const MRKeymapProfile *findActiveProfile(std::span<const MRKeymapProfile> profiles, std::string_view activeProfileName) noexcept {
@@ -74,7 +35,7 @@ std::string MRKeymapResolver::sequenceText(std::span<const MRKeymapToken> tokens
 	std::string text;
 
 	for (const MRKeymapToken &token : tokens)
-		text += token.toString();
+		token.appendTo(text);
 	return text;
 }
 
@@ -88,50 +49,76 @@ bool MRKeymapResolver::rebuild(std::span<const MRKeymapProfile> profiles, std::s
 
 MRKeymapResolver::Result MRKeymapResolver::resolve(MRKeymapContext context, const MRKeymapToken &token) {
 	Result result;
-	std::vector<MRKeymapToken> tokens;
-
 	result.context = context;
 	if (context == MRKeymapContext::None) return result;
-	tokens = pendingTokens(context);
+
+	// Read and commit this context's sequence under one VM lock. The caller
+	// dispatches the resulting action or macro only after resolve returns.
+	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
+	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
+	MRVMHashStore &store = runtimeKv.globalStore();
+	const Value pending = pendingKeymapRoot(runtimeKv);
+	const std::string key = std::to_string(static_cast<std::size_t>(context));
+	Value stored;
+	const bool present = store.tryRead(pending.hashHandle, key, stored);
+	std::vector<MRKeymapToken> tokens;
+	if (present && stored.type == TYPE_STR_ARRAY) {
+		tokens.reserve(stored.arrayValues.size() + 1);
+		for (const Value &value : stored.arrayValues) {
+			if (value.type != TYPE_STR) continue;
+			const auto parsed = MRKeymapToken::parse(value.s);
+			if (parsed) tokens.push_back(*parsed);
+		}
+	}
 	if (!tokens.empty() && isAbortToken(token)) {
 		result.kind = ResultKind::Aborted;
 		result.sequenceText = sequenceText(tokens);
-		storePendingTokens(context, std::vector<MRKeymapToken>());
+		mrvmHashEraseValue(store, store, pending, key);
 		return result;
 	}
 
-	tokens.push_back(token);
-	result.sequenceText = sequenceText(tokens);
-
-	const MRKeymapTrie::Decision decision = trie.decide(context, tokens);
+	std::span<const MRKeymapToken> sequence(&token, 1);
+	if (!tokens.empty()) {
+		tokens.push_back(token);
+		sequence = tokens;
+	}
+	result.sequenceText = sequenceText(sequence);
+	MRKeymapTrie::Decision decision = trie.decide(context, sequence);
 	switch (decision.kind) {
 		case MRKeymapTrie::DecisionKind::Matched:
 			result.kind = ResultKind::Matched;
-			result.target = decision.target;
-			result.description = decision.description;
-			storePendingTokens(context, std::vector<MRKeymapToken>());
-			return result;
-		case MRKeymapTrie::DecisionKind::Pending:
+			result.target = std::move(decision.target);
+			result.description = std::move(decision.description);
+			break;
+		case MRKeymapTrie::DecisionKind::Pending: {
 			result.kind = ResultKind::Pending;
-			storePendingTokens(context, tokens);
+			Value next = mrvmMakeArrayValue(TYPE_STR);
+			next.globalStorage = true;
+			next.arrayValues.reserve(sequence.size());
+			for (const MRKeymapToken &part : sequence)
+				next.arrayValues.push_back(mrvmMakeString(part.toString()));
+			mrvmHashWriteValue(store, store, pending, key, next);
 			return result;
+		}
 		case MRKeymapTrie::DecisionKind::NoMatch:
-			if (tokens.size() == 1) {
-				storePendingTokens(context, std::vector<MRKeymapToken>());
-				result.kind = ResultKind::NoMatch;
-				return result;
-			}
-			storePendingTokens(context, std::vector<MRKeymapToken>());
-			result.kind = ResultKind::Invalid;
-			return result;
+			if (sequence.size() > 1) result.kind = ResultKind::Invalid;
+			break;
 	}
-	storePendingTokens(context, std::vector<MRKeymapToken>());
+	if (present) mrvmHashEraseValue(store, store, pending, key);
 	return result;
 }
 
 bool MRKeymapResolver::hasPending(MRKeymapContext context) const {
 	if (context == MRKeymapContext::None) return false;
-	return !pendingTokens(context).empty();
+	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
+	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
+	Value pending, stored;
+	if (!runtimeKv.findRoot("KEYMAP", pending) || !runtimeKv.findChild(pending, "runtime", pending) || !runtimeKv.findChild(pending, "pending", pending)) return false;
+	const std::string key = std::to_string(static_cast<std::size_t>(context));
+	if (!runtimeKv.globalStore().tryRead(pending.hashHandle, key, stored) || stored.type != TYPE_STR_ARRAY) return false;
+	for (const Value &value : stored.arrayValues)
+		if (value.type == TYPE_STR && MRKeymapToken::parse(value.s)) return true;
+	return false;
 }
 
 void MRKeymapResolver::resetPending() {
