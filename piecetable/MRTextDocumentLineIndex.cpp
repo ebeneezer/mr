@@ -420,6 +420,57 @@ std::string ReadSnapshot::lineText(Offset pos) const {
 	return piecewiseRangeText(*this, start, end);
 }
 
+SnapshotLineReader::SnapshotLineReader(const ReadSnapshot &snapshot, std::size_t startLine) noexcept :
+    mSnapshot(snapshot), mOffset(snapshot.lineStartByIndex(startLine)) {
+	advancePiece();
+}
+
+void SnapshotLineReader::advancePiece() noexcept {
+	mPieceStart += mPiece.length;
+	while (mNextPiece < mSnapshot.pieceCount()) {
+		mPiece = mSnapshot.pieceChunk(mNextPiece++);
+		if (mOffset - mPieceStart < mPiece.length) return;
+		mPieceStart += mPiece.length;
+	}
+	mPiece = PieceChunkView();
+}
+
+std::string_view SnapshotLineReader::next() {
+	if (mPiece.length == 0) {
+		// A provisional packet can reach EOF before its estimated last line.
+		// Preserve lineText(length) for an unterminated final line.
+		mJoinedLine = mSnapshot.lineText(mOffset);
+		return mJoinedLine;
+	}
+
+	mJoinedLine.clear();
+	for (;;) {
+		const Offset start = mOffset - mPieceStart;
+		const Offset end = directFindNextLineBreak(mPiece.data, mPiece.length, start);
+		const std::string_view part(mPiece.data + start, end - start);
+		mOffset = mPieceStart + end;
+		if (end == mPiece.length) {
+			advancePiece();
+			if (mPiece.length != 0) {
+				mJoinedLine.append(part);
+				continue;
+			}
+		} else {
+			const bool cr = mPiece.data[end] == '\r';
+			++mOffset;
+			if (end + 1 == mPiece.length) advancePiece();
+			// CR and LF can belong to different pieces after an edit.
+			if (cr && mPiece.length != 0 && mPiece.data[mOffset - mPieceStart] == '\n') {
+				++mOffset;
+				if (mOffset - mPieceStart == mPiece.length) advancePiece();
+			}
+		}
+		if (mJoinedLine.empty()) return part;
+		mJoinedLine.append(part);
+		return mJoinedLine;
+	}
+}
+
 LineIndexWarmupData ReadSnapshot::completeLineIndexWarmup() const {
 	LineIndexWarmupData warmup;
 	(void)completeLineIndexWarmup(warmup);

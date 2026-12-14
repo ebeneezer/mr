@@ -171,15 +171,14 @@ void MRFileEditor::scheduleDisplayWidthWarmupIfNeeded() {
 		    [snapshot, settings, generation, startLine, endLine](const mr::coprocessor::TaskInfo &info) {
 			    mr::coprocessor::Result result;
 			    int maximumWidth = 1;
-			    std::size_t lineStart = snapshot.lineStartByIndex(startLine);
+			    mr::editor::SnapshotLineReader reader(snapshot, startLine);
 			    result.task = info;
 			    for (std::size_t lineIndex = startLine; lineIndex < endLine; ++lineIndex) {
 				    if (info.cancelRequested()) {
 					    result.status = mr::coprocessor::TaskStatus::Cancelled;
 					    return result;
 				    }
-				    maximumWidth = std::max(maximumWidth, MRFileEditor::displayWidthForText(snapshot.lineText(lineStart), settings) + 1);
-				    if (lineIndex + 1 < endLine) lineStart = snapshot.nextLine(lineStart);
+				    maximumWidth = std::max(maximumWidth, MRFileEditor::displayWidthForText(reader.next(), settings) + 1);
 			    }
 			    result.status = mr::coprocessor::TaskStatus::Completed;
 			    result.payload = std::make_shared<mr::coprocessor::DisplayWidthWarmupPayload>(generation, startLine, endLine, maximumWidth);

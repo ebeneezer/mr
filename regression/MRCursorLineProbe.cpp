@@ -7,6 +7,22 @@
 int main() {
 	using namespace mr::editor;
 
+	// Split a UTF-8 character and a CRLF across pieces, then change the live
+	// document while a worker still holds the original snapshot.
+	TextDocument edited("a\xc3\r\nb\nc\r");
+	edited.insert(2, "\xa9");
+	edited.insert(4, "\n");
+	const ReadSnapshot saved = edited.readSnapshot();
+	SnapshotLineReader reader(saved, 0);
+	edited.erase(Range(0, edited.length()));
+	if (reader.next() != "a\xc3\xa9" || reader.offset() != 5 ||
+	    !reader.next().empty() || reader.offset() != 6 ||
+	    reader.next() != "b" || reader.offset() != 8 ||
+	    reader.next() != "c" || reader.offset() != 10 || !reader.next().empty()) {
+		std::cerr << "Snapshot lines or byte offsets changed across piece boundaries\n";
+		return 1;
+	}
+
 	for (const char *eol : {"\n", "\r\n"}) {
 		const Offset firstLineBytes = 248;
 		std::string text(firstLineBytes, 'x');

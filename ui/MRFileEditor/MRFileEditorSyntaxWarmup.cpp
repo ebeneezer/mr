@@ -288,31 +288,28 @@ void MRFileEditor::submitSyntaxPacket(SyntaxPacketState &packet, const MRTextBuf
 		    const std::size_t materializedLines = materializedEndLine > materializedStartLine ? materializedEndLine - materializedStartLine : 0;
 		    lines.reserve(materializedLines);
 		    checkpoints.reserve(statefulSyntax ? (endLine - startLine) / kSyntaxCheckpointStride + 2 : 0);
-		    std::size_t lineStart = snapshot.lineStartByIndex(startLine);
+		    mr::editor::SnapshotLineReader reader(snapshot, startLine);
 
 		    for (std::size_t lineIndex = startLine; lineIndex < endLine; ++lineIndex) {
 			    if (info.cancelRequested()) {
 				    result.status = mr::coprocessor::TaskStatus::Cancelled;
 				    return result;
 			    }
+			    const std::size_t lineStart = reader.offset();
 			    if (statefulSyntax && (lineIndex == startLine || lineIndex % kSyntaxCheckpointStride == 0))
 				    checkpoints.push_back(mr::coprocessor::SyntaxWarmCheckpoint(lineStart, lineIndex, state));
 			    const MRSyntaxLineState lineStateIn = statefulSyntax ? state : MRSyntaxLineState();
-			    MRSyntaxLineResult syntaxLine = tmrHighlightTextLine(language, snapshot.lineText(lineStart), lineStateIn);
+			    MRSyntaxLineResult syntaxLine = tmrHighlightTextLine(language, reader.next(), lineStateIn);
 			    const MRSyntaxLineState lineStateOut = syntaxLine.stateOut;
 			    if (lineIndex >= materializedStartLine && lineIndex < materializedEndLine)
 				    lines.push_back(mr::coprocessor::SyntaxWarmLine(lineStart, lineIndex, lineStateIn, std::move(syntaxLine)));
 			    if (statefulSyntax) state = lineStateOut;
 			    else
 				    state = MRSyntaxLineState();
-			    if (lineIndex + 1 < endLine) {
-				    const std::size_t nextLineStart = snapshot.nextLine(lineStart);
-				    if (nextLineStart <= lineStart) {
-					    result.status = mr::coprocessor::TaskStatus::Failed;
-					    result.error = "Syntax packet could not advance to its next line.";
-					    return result;
-				    }
-				    lineStart = nextLineStart;
+			    if (lineIndex + 1 < endLine && reader.offset() <= lineStart) {
+				    result.status = mr::coprocessor::TaskStatus::Failed;
+				    result.error = "Syntax packet could not advance to its next line.";
+				    return result;
 			    }
 		    }
 		    if (statefulSyntax && endLine < snapshot.lineCount())

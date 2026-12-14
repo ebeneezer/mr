@@ -506,6 +506,30 @@ class ReadSnapshot {
 	std::shared_ptr<const std::vector<Offset>> mEditedLineStarts;
 };
 
+// The snapshot must outlive the reader. A line view is valid until the
+// next read, which can reuse the buffer for a line split across pieces.
+class SnapshotLineReader {
+ public:
+	SnapshotLineReader(const ReadSnapshot &snapshot, std::size_t startLine) noexcept;
+	SnapshotLineReader(ReadSnapshot &&, std::size_t) = delete;
+
+	[[nodiscard]] Offset offset() const noexcept {
+		return mOffset;
+	}
+
+	[[nodiscard]] std::string_view next();
+
+ private:
+	void advancePiece() noexcept;
+
+	const ReadSnapshot &mSnapshot;
+	Offset mOffset;
+	Offset mPieceStart = 0;
+	std::size_t mNextPiece = 0;
+	PieceChunkView mPiece;
+	std::string mJoinedLine;
+};
+
 class TextDocument {
  public:
 	TextDocument() noexcept;

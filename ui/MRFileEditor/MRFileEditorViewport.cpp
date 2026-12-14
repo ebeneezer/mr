@@ -3,6 +3,7 @@
 
 #include <cctype>
 #include <chrono>
+#include <cstring>
 #include <ctime>
 #include <future>
 #include <limits>
@@ -354,6 +355,21 @@ int MRFileEditor::displayWidthForText(TStringView text, const MREditSetupSetting
 	int visual = 0;
 
 	while (index < text.size()) {
+		// TVision assigns one column to every ASCII byte except our tab stops.
+		// XOR makes tabs zero bytes, so a single zero-byte test finds any tab.
+		constexpr std::uint64_t lowBits = 0x0101010101010101ULL;
+		constexpr std::uint64_t highBits = 0x8080808080808080ULL;
+		const std::size_t start = index;
+		while (text.size() - index >= sizeof(std::uint64_t)) {
+			std::uint64_t bytes;
+			std::memcpy(&bytes, text.data() + index, sizeof(bytes));
+			const std::uint64_t tabs = bytes ^ ('\t' * lowBits);
+			if (((bytes | ((tabs - lowBits) & ~tabs)) & highBits) != 0) break;
+			index += sizeof(bytes);
+		}
+		while (index < text.size() && static_cast<unsigned char>(text[index]) < 128 && text[index] != '\t') ++index;
+		visual += static_cast<int>(index - start);
+		if (index == text.size()) break;
 		std::size_t next = index;
 		std::size_t width = 0;
 		if (!nextDisplayChar(text, next, width, visual, settings)) break;

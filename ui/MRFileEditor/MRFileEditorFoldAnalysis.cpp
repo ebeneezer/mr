@@ -13,14 +13,12 @@ using MRFoldOpenBlock = MRFoldOpenBlockState;
 
 void appendFoldScanLineTexts(std::vector<std::string> &target, const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t startLine, std::size_t endLine) {
 	if (endLine <= startLine) return;
-	std::size_t lineStart = snapshot.lineStartByIndex(startLine);
+	SnapshotLineReader reader(snapshot, startLine);
 
 	for (std::size_t lineIndex = startLine; lineIndex < endLine; ++lineIndex) {
-		target.push_back(snapshot.lineText(lineStart));
-		if (lineStart >= snapshot.length()) break;
-		const std::size_t nextLineStart = snapshot.nextLine(lineStart);
-		if (nextLineStart <= lineStart) break;
-		lineStart = nextLineStart;
+		const std::size_t lineStart = reader.offset();
+		target.emplace_back(reader.next());
+		if (reader.offset() <= lineStart) break;
 	}
 }
 
