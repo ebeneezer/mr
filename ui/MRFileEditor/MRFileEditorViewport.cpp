@@ -7,6 +7,7 @@
 #include <ctime>
 #include <future>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <thread>
 
@@ -601,9 +602,19 @@ void MRFileEditor::draw() {
 		return MRMiniMapRenderer::Viewport{viewport.width, viewport.miniMapTrailingBodyX, viewport.miniMapBodyWidth, viewport.miniMapTrailingInfoX, viewport.miniMapTrailingSeparatorX};
 	};
 	const MRMiniMapRenderer::Viewport miniMapViewport = miniMapViewportFor(drawLeadingMiniMap);
+	std::size_t miniMapLines = totalLines;
 	if (drawMiniMap) {
-		MRMiniMapRenderer::Signals miniMapSignals = mMiniMapState.renderer().scheduleWarmupIfNeeded(miniMapViewport, miniMapRows, miniMapUseBraille, totalLines, topLine, mBufferModel.documentId(), mBufferModel.version(), mExecutionOwnerKind, mExecutionOwnerLocalId,
-		                                                                                      mBufferModel.readSnapshot(), editSettings, mMiniMapState.overlaySources(), selection);
+		std::optional<std::size_t> provisionalTopOffset;
+		if (!exactLineCountKnown && !foldedView && lineIndex == topLine && !mBufferModel.lineStartByIndexKnown(topLine)) {
+			provisionalTopOffset = linePtr;
+			// At EOF the cursor gives us the last row relative to this view.
+			// A separate estimate of the document length can introduce phantom rows.
+			if (mBufferModel.cursor() == mBufferModel.length() && !mBlockOverlayActive && displayedCursorLineIndex() >= topLine)
+				miniMapLines = displayedCursorLineIndex() + 1;
+		}
+		MRMiniMapRenderer::Signals miniMapSignals = mMiniMapState.renderer().scheduleWarmupIfNeeded(
+		    miniMapViewport, miniMapRows, miniMapUseBraille, miniMapLines, topLine, provisionalTopOffset, mBufferModel.documentId(), mBufferModel.version(),
+		    mExecutionOwnerKind, mExecutionOwnerLocalId, mBufferModel.readSnapshot(), editSettings, mMiniMapState.overlaySources(), selection);
 		applyMiniMapSignals(miniMapSignals);
 	}
 	const MRMiniMapRenderer::OverlayState &miniMapOverlay = mMiniMapState.renderer().overlayProjection();
@@ -627,8 +638,8 @@ void MRFileEditor::draw() {
 			if (drawLeadingDiffGutter) drawFileCompareGutter(colors, gutterBackground, viewport.fileCompareLeadingGutterX, viewport.fileCompareLeadingGutterWidth, nonDocumentLineIndex);
 			if (drawTrailingDiffGutter) drawFileCompareGutter(colors, gutterBackground, viewport.fileCompareTrailingGutterX, viewport.fileCompareTrailingGutterWidth, nonDocumentLineIndex);
 			if (drawCodeFolding) drawCodeFoldingGutter(colors, gutterBackground, viewport.codeFoldingX, viewport.codeFoldingWidth, 0, nonDocumentLineIndex);
-			if (drawLeadingMiniMap) mMiniMapState.renderer().drawGutter(gutterBackground, y, miniMapRows, size.x, miniMapViewportFor(true), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
-			if (drawTrailingMiniMap) mMiniMapState.renderer().drawGutter(gutterBackground, y, miniMapRows, size.x, miniMapViewportFor(false), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
+			if (drawLeadingMiniMap) mMiniMapState.renderer().drawGutter(gutterBackground, y, miniMapRows, size.x, miniMapViewportFor(true), miniMapLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
+			if (drawTrailingMiniMap) mMiniMapState.renderer().drawGutter(gutterBackground, y, miniMapRows, size.x, miniMapViewportFor(false), miniMapLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
 			if (drawEofMarker) formatSyntaxLine(colors, gutterBackground, virtualLineIndex, virtualLineIndex, MRSyntaxLineResult(), delta.x, textWidth, viewport.textLeft, false, true, editSettings.showEofMarkerEmoji);
 			if (mBlockDragPreview != nullptr) drawBlockDragPreview(gutterBackground, virtualLineIndex, viewport.textLeft, textWidth);
 			writeBuf(0, y + viewport.topInset, size.x, 1, gutterBackground);
@@ -657,8 +668,8 @@ void MRFileEditor::draw() {
 		if (drawTrailingDiffGutter) drawFileCompareGutter(colors, buffer, viewport.fileCompareTrailingGutterX, viewport.fileCompareTrailingGutterWidth, currentLineIndex);
 		drawDebugGutter(colors, buffer, viewport.debugGutterX, viewport.debugGutterWidth, currentLineIndex);
 		if (drawCodeFolding) drawCodeFoldingGutter(colors, buffer, viewport.codeFoldingX, viewport.codeFoldingWidth, isDocumentLine ? currentLinePtr : 0, currentLineIndex);
-		if (drawLeadingMiniMap) mMiniMapState.renderer().drawGutter(buffer, y, miniMapRows, size.x, miniMapViewportFor(true), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
-		if (drawTrailingMiniMap) mMiniMapState.renderer().drawGutter(buffer, y, miniMapRows, size.x, miniMapViewportFor(false), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
+		if (drawLeadingMiniMap) mMiniMapState.renderer().drawGutter(buffer, y, miniMapRows, size.x, miniMapViewportFor(true), miniMapLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
+		if (drawTrailingMiniMap) mMiniMapState.renderer().drawGutter(buffer, y, miniMapRows, size.x, miniMapViewportFor(false), miniMapLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
 		if (syntaxEnabled && isDocumentLine) {
 			std::map<std::size_t, MRSyntaxCacheEntry>::const_iterator found = mSyntaxState.tokenCache().find(currentLinePtr);
 			// While a stateful edit is being recomputed, the last projection remains visible.

@@ -7,6 +7,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -126,7 +127,8 @@ class MRMiniMapRenderer {
 	Signals clearWarmupTask(std::uint64_t expectedTaskId) noexcept;
 	Signals invalidate(bool cancelTask, std::size_t documentId) noexcept;
 	ApplyWarmupResult applyWarmup(const mr::coprocessor::Payload &payload, const mr::coprocessor::Result &result, std::size_t documentId, std::size_t version) noexcept;
-	Signals scheduleWarmupIfNeeded(const Viewport &viewport, int rowCount, bool useBraille, std::size_t totalLinesHint, std::size_t topLine, std::size_t documentId, std::size_t version,
+	Signals scheduleWarmupIfNeeded(const Viewport &viewport, int rowCount, bool useBraille, std::size_t totalLinesHint, std::size_t topLine,
+	                              std::optional<std::size_t> provisionalTopOffset, std::size_t documentId, std::size_t version,
 	                              mr::coprocessor::ExecutionOwnerKind executionOwnerKind, std::size_t executionOwnerLocalId, const mr::editor::ReadSnapshot &snapshot,
 	                              const MREditSetupSettings &settings, const OverlaySources &overlaySources, const mr::editor::Range &selection);
 	const OverlayState &overlayProjection() const noexcept;

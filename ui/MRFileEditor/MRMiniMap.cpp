@@ -73,7 +73,8 @@ bool miniMapCellHasOverlayBits(std::uint64_t lineBits, int x, bool useBraille) n
 	return x < 64 && ((lineBits >> x) & 1ULL) != 0;
 }
 
-std::vector<std::string> buildViewportAnchoredLineTexts(const mr::editor::ReadSnapshot &snapshot, std::size_t windowStartLine, std::size_t windowLineCount, std::size_t focusTopLine) {
+std::vector<std::string> buildViewportAnchoredLineTexts(const mr::editor::ReadSnapshot &snapshot, std::size_t windowStartLine, std::size_t windowLineCount,
+                                                        std::size_t focusTopLine, std::optional<std::size_t> provisionalTopOffset) {
 	std::vector<std::string> lineTexts;
 
 	if (windowLineCount == 0) return lineTexts;
@@ -81,9 +82,23 @@ std::vector<std::string> buildViewportAnchoredLineTexts(const mr::editor::ReadSn
 	const std::size_t windowEndLine = windowStartLine + windowLineCount;
 	const std::size_t focusLine = std::clamp(focusTopLine, windowStartLine, windowEndLine - 1);
 	const std::size_t focusIndex = focusLine - windowStartLine;
-	std::size_t lineStart = snapshot.lineStartByIndex(focusLine);
+	std::size_t lineStart;
+	if (provisionalTopOffset) {
+		// The viewport knows its first byte even when its line number is
+		// provisional. Walk only the distance to this packet.
+		lineStart = *provisionalTopOffset;
+		for (std::size_t line = focusTopLine; line > focusLine; --line) {
+			if (lineStart == 0) return lineTexts;
+			lineStart = snapshot.prevLine(lineStart);
+		}
+		for (std::size_t line = focusTopLine; line < focusLine; ++line) {
+			if (lineStart >= snapshot.length()) return lineTexts;
+			lineStart = snapshot.nextLine(lineStart);
+		}
+	} else
+		lineStart = snapshot.lineStartByIndex(focusLine);
 
-	lineTexts[focusIndex] = snapshot.lineText(lineStart);
+	if (lineStart < snapshot.length() || !provisionalTopOffset) lineTexts[focusIndex] = snapshot.lineText(lineStart);
 
 	std::size_t forwardStart = lineStart;
 	for (std::size_t lineIndex = focusLine + 1; lineIndex < windowEndLine; ++lineIndex) {
@@ -91,6 +106,7 @@ std::vector<std::string> buildViewportAnchoredLineTexts(const mr::editor::ReadSn
 		const std::size_t nextLineStart = snapshot.nextLine(forwardStart);
 		if (nextLineStart <= forwardStart) break;
 		forwardStart = nextLineStart;
+		if (provisionalTopOffset && forwardStart == snapshot.length()) break;
 		lineTexts[lineIndex - windowStartLine] = snapshot.lineText(forwardStart);
 	}
 
@@ -193,7 +209,6 @@ struct MRMiniMapRenderer::RendererState {
 	std::vector<OverlayGenerationState> overlayGenerations;
 	std::vector<std::shared_ptr<const RenderCache>> warmWindowLedger;
 	std::shared_ptr<const RenderCache> activeCache;
-	int activeCacheRowOffset = 0;
 	std::shared_ptr<const OverlayState> activeOverlay;
 	std::size_t activeOverlayDocumentId = 0;
 	std::size_t activeOverlayVersion = 0;
@@ -214,6 +229,7 @@ struct MRMiniMapRenderer::RendererState {
 	int requestedViewportWidth = 1;
 	bool requestedBraille = true;
 	std::size_t requestedTopLine = 0;
+	std::optional<std::size_t> provisionalTopOffset;
 	bool requestedPatternValid = false;
 	std::uint64_t requestedOverlayRevision = 0;
 	std::size_t requestedSelectionStart = 0;
@@ -326,9 +342,25 @@ struct MRMiniMapRenderer::RendererState {
 		return rowOffsetForWindow(cache.rowLineStarts, cache.rowLineEnds, window, braille);
 	}
 
-	bool cacheReadyForViewport(const Viewport &viewport, int rowCount, bool braille, const SamplingWindow &window, std::size_t documentId, std::size_t version) const noexcept {
-		static_cast<void>(rowCount);
-		return activeCache != nullptr && cacheRowOffset(*activeCache, viewport, braille, window, documentId, version) >= 0;
+	// During a jump a new packet may still be pending. Reuse only a row
+	// covering the requested lines, never the old screen-relative position.
+	const unsigned char *patternForRow(const Viewport &viewport, bool braille, const SamplingWindow &window, int y) const noexcept {
+		if (activeCache == nullptr || activeCache->documentId != requestedDocumentId || activeCache->bodyWidth != viewport.bodyWidth ||
+		    activeCache->viewportWidth != std::max(1, viewport.width) || activeCache->braille != braille)
+			return nullptr;
+		const std::size_t samples = braille ? 4 : 1;
+		const std::size_t offset = static_cast<std::size_t>(y) * samples;
+		if (offset >= window.lineCount) return nullptr;
+		const std::size_t first = window.startLine + offset;
+		if (first < activeCache->windowStartLine) return nullptr;
+		const std::size_t row = (first - activeCache->windowStartLine) / samples;
+		const std::size_t end = first + std::min(samples, window.lineCount - offset);
+		if (row >= activeCache->rowLineStarts.size() || row >= activeCache->rowLineEnds.size() ||
+		    activeCache->rowLineStarts[row] != first || activeCache->rowLineEnds[row] != end)
+			return nullptr;
+		const std::size_t width = static_cast<std::size_t>(viewport.bodyWidth);
+		if ((row + 1) * width > activeCache->rowPatterns.size()) return nullptr;
+		return activeCache->rowPatterns.data() + row * width;
 	}
 
 	bool generationCovers(const PatternGenerationState &generation, const Viewport &viewport, bool braille, const SamplingWindow &window,
@@ -348,18 +380,9 @@ struct MRMiniMapRenderer::RendererState {
 			warmWindowLedger.erase(warmWindowLedger.begin() + static_cast<std::ptrdiff_t>(index));
 			warmWindowLedger.push_back(selected);
 			activeCache = std::move(selected);
-			activeCacheRowOffset = rowOffset;
 			return true;
 		}
 		return false;
-	}
-
-	bool activateCurrentCache(const Viewport &viewport, bool braille, const SamplingWindow &window, std::size_t documentId, std::size_t version) noexcept {
-		if (activeCache == nullptr) return false;
-		const int rowOffset = cacheRowOffset(*activeCache, viewport, braille, window, documentId, version);
-		if (rowOffset < 0) return false;
-		activeCacheRowOffset = rowOffset;
-		return true;
 	}
 
 	bool activateRequestedCache(const std::shared_ptr<const RenderCache> &cache) noexcept {
@@ -375,7 +398,6 @@ struct MRMiniMapRenderer::RendererState {
 		const int rowOffset = cacheRowOffset(*cache, requestedViewport, requestedBraille, requestedWindow, requestedDocumentId, requestedVersion);
 		if (rowOffset < 0) return false;
 		activeCache = cache;
-		activeCacheRowOffset = rowOffset;
 		return true;
 	}
 
@@ -456,26 +478,32 @@ struct MRMiniMapRenderer::RendererState {
 		return signals;
 	}
 
-	Signals invalidate(bool cancelTask, std::size_t documentId) noexcept {
-		Signals signals;
-		if (cancelTask) {
+	void invalidatePatterns(bool cancelTasks) noexcept {
+		if (cancelTasks) {
 			for (const PatternGenerationState &generation : patternGenerations)
 				for (const PatternPacketState &packet : generation.packets)
 					if (packet.taskId != 0) static_cast<void>(mr::coprocessor::globalCoprocessor().cancelTask(packet.taskId));
+			patternGenerations.clear();
+			requestedPatternValid = false;
+			provisionalTopOffset.reset();
+		}
+		activeCache.reset();
+		warmWindowLedger.clear();
+	}
+
+	Signals invalidate(bool cancelTask, std::size_t documentId) noexcept {
+		Signals signals;
+		if (cancelTask) {
+			signals.notifyTaskStateChanged = !patternGenerations.empty() || !overlayGenerations.empty();
 			for (const OverlayGenerationState &generation : overlayGenerations)
 				for (const OverlayPacketState &packet : generation.packets)
 					if (packet.taskId != 0) static_cast<void>(mr::coprocessor::globalCoprocessor().cancelTask(packet.taskId));
-			signals.notifyTaskStateChanged = !patternGenerations.empty() || !overlayGenerations.empty();
-			patternGenerations.clear();
 			overlayGenerations.clear();
 		}
 		if (cancelTask || activeCache == nullptr || activeCache->documentId != documentId) {
-			activeCache.reset();
-			activeCacheRowOffset = 0;
+			invalidatePatterns(cancelTask);
 			activeOverlay = std::make_shared<const OverlayState>();
-			warmWindowLedger.clear();
 		}
-		if (cancelTask) requestedPatternValid = false;
 		return signals;
 	}
 };
@@ -688,7 +716,7 @@ MRMiniMapRenderer::ApplyWarmupResult MRMiniMapRenderer::applyWarmup(const mr::co
 }
 
 MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewport &viewport, int rowCount, bool useBraille, std::size_t totalLinesHint,
-                                                                     std::size_t topLine, std::size_t documentId, std::size_t version,
+                                                                     std::size_t topLine, std::optional<std::size_t> provisionalTopOffset, std::size_t documentId, std::size_t version,
                                                                      mr::coprocessor::ExecutionOwnerKind executionOwnerKind, std::size_t executionOwnerLocalId,
                                                                      const mr::editor::ReadSnapshot &snapshot,
                                                                      const MREditSetupSettings &settings, const OverlaySources &overlaySources,
@@ -699,6 +727,14 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 	if (viewport.bodyWidth <= 0 || rowCount <= 0) return invalidate(true, documentId);
 	std::size_t totalLines = std::max<std::size_t>(1, totalLinesHint);
 	if (snapshot.exactLineCountKnown()) totalLines = std::max<std::size_t>(1, snapshot.lineCount());
+	// An estimated row number can refer to different bytes as indexing
+	// advances. Never mix those patterns with another viewport or index.
+	if (mState->provisionalTopOffset != provisionalTopOffset ||
+	    (provisionalTopOffset && (mState->requestedTopLine != topLine || mState->requestedTotalLines != totalLines))) {
+		signals.notifyTaskStateChanged = !mState->patternGenerations.empty();
+		mState->invalidatePatterns(true);
+		mState->provisionalTopOffset = provisionalTopOffset;
+	}
 	const RendererState::SamplingWindow samplingWindow = RendererState::samplingWindowFor(totalLines, topLine, rowCount, useBraille);
 	const int bodyWidth = viewport.bodyWidth;
 	const int viewportWidth = std::max(1, viewport.width);
@@ -723,7 +759,7 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 	mState->requestedSelectionStart = normalizedSelection.start;
 	mState->requestedSelectionEnd = normalizedSelection.end;
 
-	bool patternReady = mState->activateCurrentCache(viewport, useBraille, samplingWindow, documentId, version);
+	bool patternReady = mState->activeCache != nullptr && RendererState::cacheRowOffset(*mState->activeCache, viewport, useBraille, samplingWindow, documentId, version) >= 0;
 	if (!patternReady) patternReady = mState->selectWarmWindow(viewport, rowCount, useBraille, samplingWindow, documentId, version);
 	if (!patternReady)
 		for (const RendererState::PatternGenerationState &generation : mState->patternGenerations)
@@ -880,7 +916,7 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 			packet.taskId = mr::coprocessor::globalCoprocessor().submitPacket(
 			    mr::coprocessor::Lane::MiniMap, mr::coprocessor::TaskKind::MiniMapWarmup, documentId, version,
 			    executionOwnerKind, executionOwnerLocalId, generationId, direction, packetLineStart, packetLineEnd, label,
-			    [snapshot, settings, generationId, generationRowCount, bodyWidth, viewportWidth, useBraille, totalLines, topLine, packetRowStart, packetRowEnd,
+			    [snapshot, settings, generationId, generationRowCount, bodyWidth, viewportWidth, useBraille, totalLines, topLine, provisionalTopOffset, packetRowStart, packetRowEnd,
 			     packetLineStart, packetLineEnd, windowStartLine, windowLineCount](const mr::coprocessor::TaskInfo &info) {
 				    mr::coprocessor::Result packetResult;
 				    struct MiniMapLineSample {
@@ -894,7 +930,7 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 				    const int packetRows = packetRowEnd - packetRowStart;
 				    const int dotCols = useBraille ? std::max(1, bodyWidth * 2) : std::max(1, bodyWidth);
 				    const std::size_t packetLineCount = packetLineEnd - packetLineStart;
-				    std::vector<std::string> lineTexts = buildViewportAnchoredLineTexts(snapshot, packetLineStart, packetLineCount, topLine);
+				    std::vector<std::string> lineTexts = buildViewportAnchoredLineTexts(snapshot, packetLineStart, packetLineCount, topLine, provisionalTopOffset);
 				    std::vector<unsigned char> rowPatterns(static_cast<std::size_t>(packetRows) * static_cast<std::size_t>(bodyWidth), 0);
 				    std::vector<std::size_t> rowLineStarts(static_cast<std::size_t>(packetRows), packetLineEnd);
 				    std::vector<std::size_t> rowLineEnds(static_cast<std::size_t>(packetRows), packetLineEnd);
@@ -1074,16 +1110,6 @@ void MRMiniMapRenderer::drawGutter(TDrawBuffer &buffer, int y, int miniMapRows, 
 	const int bodyX = viewport.bodyX;
 	const int bodyWidth = viewport.bodyWidth;
 	const RendererState::SamplingWindow samplingWindow = RendererState::samplingWindowFor(totalLines, topLine, miniMapRows, useBraille);
-	const bool cacheReady = mState->cacheReadyForViewport(viewport, miniMapRows, useBraille, samplingWindow, mState->requestedDocumentId, mState->requestedVersion);
-	const std::shared_ptr<const RendererState::RenderCache> renderCache = mState->activeCache;
-	const int renderRowOffset = cacheReady && renderCache != nullptr
-	                                ? RendererState::cacheRowOffset(*renderCache, viewport, useBraille, samplingWindow, mState->requestedDocumentId, mState->requestedVersion)
-	                                : mState->activeCacheRowOffset;
-	const bool stalePatternCacheUsable =
-	    !cacheReady && renderCache != nullptr && renderCache->documentId == mState->requestedDocumentId && renderCache->bodyWidth == bodyWidth &&
-	    renderCache->viewportWidth == std::max(1, viewport.width) && renderCache->braille == useBraille && renderRowOffset >= 0 &&
-	    !renderCache->rowPatterns.empty();
-
 	if (y >= miniMapRows) {
 		buffer.moveChar(static_cast<ushort>(bodyX), ' ', palette.normal, static_cast<ushort>(bodyWidth));
 		if (viewport.separatorX >= 0 && viewport.separatorX < viewWidth) buffer.moveChar(static_cast<ushort>(viewport.separatorX), ' ', palette.normal, 1);
@@ -1091,13 +1117,9 @@ void MRMiniMapRenderer::drawGutter(TDrawBuffer &buffer, int y, int miniMapRows, 
 		return;
 	}
 
+	const unsigned char *patterns = mState->patternForRow(viewport, useBraille, samplingWindow, y);
 	for (int x = 0; x < bodyWidth; ++x) {
-		unsigned char pattern = 0;
-		if (cacheReady || stalePatternCacheUsable) {
-			const std::size_t cacheRow = static_cast<std::size_t>(renderRowOffset) + static_cast<std::size_t>(y);
-			std::size_t index = cacheRow * static_cast<std::size_t>(bodyWidth) + static_cast<std::size_t>(x);
-			if (renderCache != nullptr && index < renderCache->rowPatterns.size()) pattern = renderCache->rowPatterns[index];
-		}
+		const unsigned char pattern = patterns != nullptr ? patterns[x] : 0;
 		bool cellFind = false;
 		bool cellChanged = false;
 		bool cellError = false;
