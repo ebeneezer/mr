@@ -1,0 +1,67 @@
+#include "ui/MREditWindow.hpp"
+
+#include <clocale>
+#include <cwchar>
+#include <iostream>
+#include <string>
+
+namespace {
+
+bool checkRectangle(MREditWindow &window, int first, int last, int left, int width) {
+	window.refreshBlockVisual();
+	return window.blockStatus() == MREditWindow::bmColumn && window.blockLine1() == first && window.blockLine2() == last &&
+	       window.blockCol1() == left && window.blockCol2() == left + width;
+}
+
+bool checkColumnEdits(const std::string &eol) {
+	MREditWindow window(TRect(0, 0, 80, 25), "Columns", 1);
+	MRFileEditor &editor = *window.getEditor();
+	const std::string prefix = "first" + eol;
+	const std::string tail = eol + "xy" + eol + "last";
+	const std::string text = prefix + "123abcde!" + tail;
+	editor.bufferModel().setText(text);
+	editor.setInsertModeEnabled(true);
+	const unsigned start = static_cast<unsigned>(prefix.size()) + 3;
+
+	// A reversed single row has positive width. Move one cell into itself.
+	window.applyCommittedBlockState(MREditWindow::bmColumn, false, start + 5, start, 8, 3);
+	editor.setCursorOffset(start + 1);
+	if (!window.moveBlock() || editor.snapshotText() != prefix + "123!abcde" + tail || !checkRectangle(window, 2, 2, 5, 5)) return false;
+	editor.setCursorOffset(text.size());
+	if (!window.copyBlock() || editor.snapshotText() != prefix + "123!abcde" + tail + "abcde" || !checkRectangle(window, 4, 4, 5, 5)) return false;
+	// Removing a preceding break must move the real last row up.
+	if (!editor.replaceRangeAndSelect(5, prefix.size(), "", 0) || !checkRectangle(window, 3, 3, 5, 5)) return false;
+	if (!editor.revertUndoSuffix(0) || editor.snapshotText() != text) return false;
+
+	// The second row ends before the first selected column.
+	window.applyCommittedBlockState(MREditWindow::bmColumn, false, start, static_cast<unsigned>(text.find("xy") + 2), 3, 8);
+	editor.setCursorOffset(start + 1);
+	return window.moveBlock() && editor.snapshotText() == prefix + "123!abcde" + tail && checkRectangle(window, 2, 3, 5, 5);
+}
+
+bool checkUnicodeTransfer() {
+	MREditWindow source(TRect(0, 0, 80, 25), "Source", 1);
+	MREditWindow target(TRect(0, 0, 80, 25), "Target", 2);
+	const std::string text = "xabc!\r\nxäbc!\nxabe\u0301!";
+	source.getEditor()->bufferModel().setText(text);
+	target.getEditor()->bufferModel().setText("a\nb\nc");
+	target.getEditor()->setInsertModeEnabled(true);
+	source.applyCommittedBlockState(MREditWindow::bmColumn, false, 1, static_cast<unsigned>(text.size() - 1), 1, 4);
+	target.getEditor()->setCursorOffset(1);
+	return source.copyBlockTo(target) && checkRectangle(target, 1, 3, 2, 3) &&
+	       target.getEditor()->snapshotText() == "aabc\nbäbc\ncabe\u0301" && source.getEditor()->snapshotText() == text;
+}
+
+}
+
+int main() {
+	if (!std::setlocale(LC_CTYPE, "") || wcwidth(L'\u0301') != 0) {
+		std::cerr << "Run this probe in a UTF-8 locale with zero-width combining marks.\n";
+		return 2;
+	}
+	if (!checkColumnEdits("\n") || !checkColumnEdits("\r\n") || !checkUnicodeTransfer()) {
+		std::cerr << "Column transfer or its refreshed rectangle changed.\n";
+		return 1;
+	}
+	return 0;
+}

@@ -26,6 +26,8 @@ struct MRFEBlockGeometry {
 	MRFEBlockMode mode = MRFEBlockMode::None;
 	MRFEBlockStatus status = MRFEBlockStatus::Inactive;
 	bool hidden = false;
+	bool virtualAnchorLine = false;
+	bool virtualCursorLine = false;
 	std::size_t anchor = 0;
 	std::size_t cursor = 0;
 	std::size_t rangeStart = 0;
@@ -126,6 +128,7 @@ class MRFEBlockOps {
 		std::size_t rowCount = 0;
 		std::size_t columnWidth = 0;
 		std::vector<char> payload;
+		std::vector<std::size_t> columnRowEnds;
 	};
 
 	bool runBlockOperation(MRFileEditor &editor, BlockOperation operation, std::string *errorText = nullptr);

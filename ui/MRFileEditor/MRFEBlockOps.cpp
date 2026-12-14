@@ -16,6 +16,7 @@
 #include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 
@@ -68,13 +69,8 @@ std::vector<std::size_t> lineStartsForText(const std::string &text) {
 }
 
 std::size_t lineIndexForOffset(const std::vector<std::size_t> &starts, std::size_t offset) {
-	std::size_t line = 0;
-	for (std::size_t i = 0; i < starts.size(); ++i) {
-		if (starts[i] <= offset) line = i;
-		else
-			break;
-	}
-	return line;
+	const auto next = std::upper_bound(starts.begin(), starts.end(), offset);
+	return next == starts.begin() ? 0 : static_cast<std::size_t>(next - starts.begin() - 1);
 }
 
 std::size_t lineBlockEndpointOffset(MRFileEditor &editor, std::size_t offset) {
@@ -138,7 +134,10 @@ int blockTabDisplayWidth(const MREditSetupSettings &settings, int visualColumn) 
 	return std::max(1, targetColumn - currentColumn);
 }
 
-bool nextBlockDisplayChar(const std::string &text, std::size_t lineStart, std::size_t lineEnd, std::size_t &offset, std::size_t &width, int visualColumn, const MREditSetupSettings &settings) noexcept {
+enum class ColumnFormat { FixedBytes, DisplayCells };
+
+bool nextBlockDisplayChar(std::string_view text, std::size_t lineStart, std::size_t lineEnd, std::size_t &offset, std::size_t &width, int visualColumn,
+                          const MREditSetupSettings &settings, ColumnFormat format = ColumnFormat::FixedBytes) noexcept {
 	if (offset >= lineEnd) return false;
 	if (text[offset] == '\t') {
 		++offset;
@@ -149,76 +148,43 @@ bool nextBlockDisplayChar(const std::string &text, std::size_t lineStart, std::s
 	TStringView line(text.data() + lineStart, lineEnd - lineStart);
 	std::size_t local = offset - lineStart;
 	if (!TText::next(line, local, width)) return false;
+	// Keep trailing combining marks with their cell at either rectangle edge.
+	while (format == ColumnFormat::DisplayCells && local < line.size() && static_cast<unsigned char>(line[local]) >= 0x80) {
+		std::size_t next = local;
+		std::size_t markWidth = 0;
+		if (!TText::next(line, next, markWidth) || markWidth != 0) break;
+		local = next;
+	}
 	offset = lineStart + local;
 	return true;
 }
 
-std::size_t offsetAtLineVisualColumn(const std::string &text, const std::vector<std::size_t> &starts, std::size_t lineIndex, int visualColumn) {
+std::size_t offsetInVisualLine(std::string_view line, int visualColumn) {
 	const MREditSetupSettings settings = configuredEditSetupSettings();
-	if (starts.empty()) return 0;
-	lineIndex = std::min(lineIndex, starts.size() - 1);
-	const std::size_t lineStart = starts[lineIndex];
-	const std::size_t lineEnd = lineContentEndForIndex(text, starts, lineIndex);
-	const int target = std::max(visualColumn, 0);
-	std::size_t offset = lineStart;
+	std::size_t offset = 0;
 	int visual = 0;
-
-	while (offset < lineEnd) {
+	while (offset < line.size()) {
 		std::size_t next = offset;
 		std::size_t width = 0;
-
-		if (!nextBlockDisplayChar(text, lineStart, lineEnd, next, width, visual, settings)) break;
-		if (visual + static_cast<int>(width) > target) break;
+		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings)) break;
+		if (visual + static_cast<int>(width) > std::max(visualColumn, 0)) break;
 		visual += static_cast<int>(width);
 		offset = next;
 	}
 	return offset;
 }
 
-bool appendColumnVisualCells(const std::string &text, const std::vector<std::size_t> &starts, std::size_t lineIndex, int col1, int col2, MRFEArenaAllocator &arena) {
-	const MREditSetupSettings settings = configuredEditSetupSettings();
-	if (starts.empty() || col2 <= col1) return true;
+std::size_t offsetAtLineVisualColumn(const std::string &text, const std::vector<std::size_t> &starts, std::size_t lineIndex, int visualColumn) {
+	if (starts.empty()) return 0;
 	lineIndex = std::min(lineIndex, starts.size() - 1);
-	const std::size_t lineStart = starts[lineIndex];
-	const std::size_t lineEnd = lineContentEndForIndex(text, starts, lineIndex);
-	const int fromColumn = std::max(col1, 0);
-	const int toColumn = std::max(col2, 0);
-	std::size_t offset = lineStart;
-	int visual = 0;
-	int emitted = fromColumn;
-
-	while (offset < lineEnd && emitted < toColumn) {
-		std::size_t next = offset;
-		std::size_t width = 0;
-
-		if (!nextBlockDisplayChar(text, lineStart, lineEnd, next, width, visual, settings)) break;
-		const int charStart = visual;
-		const int charEnd = visual + static_cast<int>(width);
-		if (charEnd > fromColumn && charStart < toColumn) {
-			if (emitted < std::max(charStart, fromColumn)) {
-				if (!arena.appendFill(static_cast<std::size_t>(std::max(charStart, fromColumn) - emitted), ' ')) return false;
-				emitted = std::max(charStart, fromColumn);
-			}
-			const int overlapStart = std::max(charStart, fromColumn);
-			const int overlapEnd = std::min(charEnd, toColumn);
-			const std::size_t byteWidth = next - offset;
-			if (width == 1 && byteWidth == 1 && overlapStart == charStart && overlapEnd == charEnd && text[offset] != '\t') {
-				if (!arena.append(std::string_view(text.data() + offset, 1))) return false;
-			} else if (!arena.appendFill(static_cast<std::size_t>(overlapEnd - overlapStart), ' '))
-				return false;
-			emitted = overlapEnd;
-		}
-		visual = charEnd;
-		offset = next;
-	}
-	if (emitted < toColumn) return arena.appendFill(static_cast<std::size_t>(toColumn - emitted), ' ');
-	return true;
+	const std::size_t start = starts[lineIndex];
+	const std::size_t end = lineContentEndForIndex(text, starts, lineIndex);
+	return start + offsetInVisualLine(std::string_view(text.data() + start, end - start), visualColumn);
 }
 
-std::string eraseVisualColumnsFromLine(std::string_view lineText, int col1, int col2) {
+std::string eraseVisualColumnsFromLine(std::string_view line, int col1, int col2, ColumnFormat format = ColumnFormat::FixedBytes) {
 	const MREditSetupSettings settings = configuredEditSetupSettings();
 	std::string result;
-	std::string line(lineText);
 	const int fromColumn = std::max(col1, 0);
 	const int toColumn = std::max(col2, 0);
 	std::size_t offset = 0;
@@ -229,7 +195,7 @@ std::string eraseVisualColumnsFromLine(std::string_view lineText, int col1, int 
 		std::size_t next = offset;
 		std::size_t width = 0;
 
-		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings)) break;
+		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings, format)) break;
 		const int charStart = visual;
 		const int charEnd = visual + static_cast<int>(width);
 		if (charEnd <= fromColumn || charStart >= toColumn)
@@ -247,10 +213,9 @@ std::string eraseVisualColumnsFromLine(std::string_view lineText, int col1, int 
 	return result;
 }
 
-std::string clearVisualColumnsFromLine(std::string_view lineText, int col1, int col2) {
+std::string clearVisualColumnsFromLine(std::string_view line, int col1, int col2) {
 	const MREditSetupSettings settings = configuredEditSetupSettings();
 	std::string result;
-	std::string line(lineText);
 	const int fromColumn = std::max(col1, 0);
 	const int toColumn = std::max(col2, 0);
 	std::size_t offset = 0;
@@ -261,7 +226,7 @@ std::string clearVisualColumnsFromLine(std::string_view lineText, int col1, int 
 		std::size_t next = offset;
 		std::size_t width = 0;
 
-		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings)) break;
+		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings, ColumnFormat::DisplayCells)) break;
 		const int charStart = visual;
 		const int charEnd = visual + static_cast<int>(width);
 		if (charEnd <= fromColumn || charStart >= toColumn)
@@ -285,54 +250,45 @@ std::string clearVisualColumnsFromLine(std::string_view lineText, int col1, int 
 	return result;
 }
 
-std::string insertVisualColumnsIntoLine(std::string_view lineText, int destCol, std::string_view payload) {
+std::string insertVisualColumnsIntoLine(std::string_view line, int destCol, std::string_view payload) {
 	const MREditSetupSettings settings = configuredEditSetupSettings();
-	std::string result;
-	std::string line(lineText);
-	const int targetColumn = std::max(destCol, 0);
+	const int target = std::max(destCol, 0);
 	std::size_t offset = 0;
 	int visual = 0;
-	bool inserted = false;
-
+	std::string result;
 	result.reserve(line.size() + payload.size());
-	while (offset < line.size()) {
+	while (offset < line.size() && visual < target) {
 		std::size_t next = offset;
 		std::size_t width = 0;
-
-		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings)) break;
-		const int charStart = visual;
-		const int charEnd = visual + static_cast<int>(width);
-		if (!inserted && targetColumn <= charStart) {
-			if (visual < targetColumn) result.append(static_cast<std::size_t>(targetColumn - visual), ' ');
-			result.append(payload.data(), payload.size());
-			inserted = true;
+		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings, ColumnFormat::DisplayCells)) break;
+		const int end = visual + static_cast<int>(width);
+		if (end > target) {
+			// A tab or a wide cell straddles the insertion point.
+			result.append(line.substr(0, offset));
+			result.append(static_cast<std::size_t>(target - visual), ' ');
+			result.append(payload);
+			result.append(static_cast<std::size_t>(end - target), ' ');
+			result.append(line.substr(next));
+			return result;
 		}
-		if (!inserted && targetColumn > charStart && targetColumn < charEnd) {
-			result.append(static_cast<std::size_t>(targetColumn - charStart), ' ');
-			result.append(payload.data(), payload.size());
-			result.append(static_cast<std::size_t>(charEnd - targetColumn), ' ');
-			inserted = true;
-		} else
-			result.append(line.data() + offset, next - offset);
-		visual = charEnd;
+		visual = end;
 		offset = next;
 	}
-	if (!inserted) {
-		if (visual < targetColumn) result.append(static_cast<std::size_t>(targetColumn - visual), ' ');
-		result.append(payload.data(), payload.size());
-	}
+	result.append(line.substr(0, offset));
+	result.append(static_cast<std::size_t>(target - visual), ' ');
+	result.append(payload);
+	result.append(line.substr(offset));
 	return result;
 }
 
 std::string replaceVisualColumnsInLine(std::string_view lineText, int destCol, std::size_t width, std::string_view payload) {
 	const int targetColumn = std::max(destCol, 0);
-	std::string erased = eraseVisualColumnsFromLine(lineText, targetColumn, targetColumn + static_cast<int>(width));
+	std::string erased = eraseVisualColumnsFromLine(lineText, targetColumn, targetColumn + static_cast<int>(width), ColumnFormat::DisplayCells);
 	return insertVisualColumnsIntoLine(erased, targetColumn, payload);
 }
 
-int visualWidthOfLine(std::string_view lineText) {
+int visualWidthOfLine(std::string_view line) {
 	const MREditSetupSettings settings = configuredEditSetupSettings();
-	std::string line(lineText);
 	std::size_t offset = 0;
 	int visual = 0;
 
@@ -347,10 +303,9 @@ int visualWidthOfLine(std::string_view lineText) {
 	return visual;
 }
 
-std::string visualColumnsFromLine(std::string_view lineText, int col1, int col2) {
+std::string visualColumnsFromLine(std::string_view line, int col1, int col2, ColumnFormat format = ColumnFormat::FixedBytes) {
 	const MREditSetupSettings settings = configuredEditSetupSettings();
 	std::string result;
-	std::string line(lineText);
 	const int fromColumn = std::max(col1, 0);
 	const int toColumn = std::max(col2, 0);
 	std::size_t offset = 0;
@@ -363,7 +318,7 @@ std::string visualColumnsFromLine(std::string_view lineText, int col1, int col2)
 		std::size_t next = offset;
 		std::size_t width = 0;
 
-		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings)) break;
+		if (!nextBlockDisplayChar(line, 0, line.size(), next, width, visual, settings, format)) break;
 		const int charStart = visual;
 		const int charEnd = visual + static_cast<int>(width);
 		if (charEnd > fromColumn && charStart < toColumn) {
@@ -374,8 +329,9 @@ std::string visualColumnsFromLine(std::string_view lineText, int col1, int col2)
 			const int overlapStart = std::max(charStart, fromColumn);
 			const int overlapEnd = std::min(charEnd, toColumn);
 			const std::size_t byteWidth = next - offset;
-			if (width == 1 && byteWidth == 1 && overlapStart == charStart && overlapEnd == charEnd && line[offset] != '\t')
-				result.append(line.data() + offset, 1);
+			const bool whole = overlapStart == charStart && overlapEnd == charEnd;
+			if (whole && (format == ColumnFormat::DisplayCells || (width == 1 && byteWidth == 1)) && line[offset] != '\t')
+				result.append(line.data() + offset, byteWidth);
 			else
 				result.append(static_cast<std::size_t>(overlapEnd - overlapStart), ' ');
 			emitted = overlapEnd;
@@ -387,86 +343,72 @@ std::string visualColumnsFromLine(std::string_view lineText, int col1, int col2)
 	return result;
 }
 
-std::string prefixBeforeVisualColumn(std::string_view lineText, int visualColumn) {
+// Exporters still consume one byte per cell. Editor transfers own whole
+// glyphs and need row offsets only when bytes and columns differ.
+bool captureColumnRows(const std::string &text, const std::vector<std::size_t> &starts, const MRFEBlockGeometry &block,
+                       MRFEArenaAllocator &arena, std::vector<std::size_t> *rowEnds = nullptr) {
+	const auto format = rowEnds ? ColumnFormat::DisplayCells : ColumnFormat::FixedBytes;
+	const std::size_t width = static_cast<std::size_t>(block.col2 - block.col1);
+	for (std::size_t line = block.line1; line <= block.line2 && line < starts.size(); ++line) {
+		const std::size_t start = starts[line];
+		const std::size_t end = lineContentEndForIndex(text, starts, line);
+		const std::string_view content(text.data() + start, end - start);
+		const std::string row = visualColumnsFromLine(content, block.col1, block.col2, format);
+		if (!arena.append(row)) return false;
+		if (rowEnds && (row.size() != width || !rowEnds->empty())) {
+			while (rowEnds->size() < line - block.line1) rowEnds->push_back((rowEnds->size() + 1) * width);
+			rowEnds->push_back(arena.size());
+		}
+	}
+	return true;
+}
+
+std::string prefixBeforeVisualColumn(std::string_view lineText, int visualColumn, ColumnFormat format = ColumnFormat::FixedBytes) {
 	const int column = std::max(visualColumn, 0);
 	const int width = visualWidthOfLine(lineText);
-	std::string prefix = eraseVisualColumnsFromLine(lineText, column, std::max(column, width));
+	std::string prefix = eraseVisualColumnsFromLine(lineText, column, std::max(column, width), format);
 
 	if (width < column) prefix.append(static_cast<std::size_t>(column - width), ' ');
 	return prefix;
 }
 
-std::string suffixFromVisualColumn(std::string_view lineText, int visualColumn) {
+std::string suffixFromVisualColumn(std::string_view lineText, int visualColumn, ColumnFormat format = ColumnFormat::FixedBytes) {
 	const int column = std::max(visualColumn, 0);
 	const int width = visualWidthOfLine(lineText);
 
 	if (column >= width) return std::string();
-	return eraseVisualColumnsFromLine(lineText, 0, column);
+	return eraseVisualColumnsFromLine(lineText, 0, column, format);
 }
 
-std::string moveVisualColumnsWithinLine(std::string_view lineText, int sourceCol1, int sourceCol2, int destCol, std::string_view payload, bool insertMode, bool keepSpaces) {
-	const int col1 = std::max(sourceCol1, 0);
-	const int col2 = std::max(sourceCol2, col1);
-	const int targetCol = std::max(destCol, 0);
-	const int width = col2 - col1;
-	const int lineWidth = visualWidthOfLine(lineText);
-	std::string result;
-
-	if (width <= 0 || targetCol == col1) return std::string(lineText);
-	if (lineWidth <= col1 && std::all_of(payload.begin(), payload.end(), [](char ch) { return ch == ' '; })) return std::string(payload);
-	if (targetCol < col1) {
-		const int gapWidth = col1 - targetCol;
-
-		result = prefixBeforeVisualColumn(lineText, targetCol);
-		result.append(payload.data(), payload.size());
-		if (keepSpaces) result.append(static_cast<std::size_t>(gapWidth), ' ');
-		if (insertMode) {
-			const std::string displaced = visualColumnsFromLine(lineText, targetCol, col1);
-			result.append(displaced);
-		}
-		result.append(suffixFromVisualColumn(lineText, col2));
+std::string moveVisualColumnsWithinLine(std::string_view line, const MRFEBlockGeometry &source, int destCol, std::string_view payload,
+                                        bool insertMode, bool keepSpaces) {
+	const int left = source.col1;
+	const int right = source.col2;
+	// Padding in the captured rectangle does not own the short line to its left.
+	if (visualWidthOfLine(line) <= left) return std::string(line);
+	if (destCol < left) {
+		std::string result = prefixBeforeVisualColumn(line, destCol, ColumnFormat::DisplayCells);
+		result.append(payload);
+		if (keepSpaces) result.append(static_cast<std::size_t>(left - destCol), ' ');
+		if (insertMode) result.append(visualColumnsFromLine(line, destCol, left, ColumnFormat::DisplayCells));
+		result.append(suffixFromVisualColumn(line, right, ColumnFormat::DisplayCells));
 		return result;
 	}
 
-	if (targetCol < col2) {
-		const int gapWidth = targetCol - col1;
-
-		result = prefixBeforeVisualColumn(lineText, col1);
-		if (insertMode) {
-			if (keepSpaces)
-				result.append(static_cast<std::size_t>(gapWidth), ' ');
-			else
-				result.append(visualColumnsFromLine(lineText, col2, col2 + gapWidth));
-			result.append(payload.data(), payload.size());
-			result.append(suffixFromVisualColumn(lineText, keepSpaces ? col2 : col2 + gapWidth));
-		} else {
-			result.append(static_cast<std::size_t>(gapWidth), ' ');
-			result.append(payload.data(), payload.size());
-			result.append(suffixFromVisualColumn(lineText, targetCol + width));
-		}
-		return result;
-	}
-
-	if (insertMode) {
-		result = prefixBeforeVisualColumn(lineText, col1);
-		if (keepSpaces) {
-			result.append(static_cast<std::size_t>(width), ' ');
-			result.append(visualColumnsFromLine(lineText, col2, targetCol));
-			result.append(payload.data(), payload.size());
-			result.append(suffixFromVisualColumn(lineText, targetCol));
-		} else {
-			result.append(visualColumnsFromLine(lineText, col2, targetCol + width));
-			result.append(payload.data(), payload.size());
-			result.append(suffixFromVisualColumn(lineText, targetCol + width));
-		}
-		return result;
-	}
-
-	result = prefixBeforeVisualColumn(lineText, col1);
-	if (keepSpaces) result.append(static_cast<std::size_t>(width), ' ');
-	result.append(visualColumnsFromLine(lineText, col2, targetCol));
-	result.append(payload.data(), payload.size());
-	result.append(suffixFromVisualColumn(lineText, targetCol + width));
+	// For a move into the rectangle only the uncovered part of the source
+	// becomes a gap. In insert mode the adjacent cells can fill that gap.
+	const int width = right - left;
+	const int gap = destCol - left;
+	std::string result = prefixBeforeVisualColumn(line, left, ColumnFormat::DisplayCells);
+	int resume = right;
+	if (keepSpaces || (!insertMode && destCol < right)) {
+		result.append(static_cast<std::size_t>(std::min(gap, width)), ' ');
+		resume = std::max(right, destCol);
+	} else
+		resume = insertMode ? destCol + width : destCol;
+	if (resume > right) result.append(visualColumnsFromLine(line, right, resume, ColumnFormat::DisplayCells));
+	result.append(payload);
+	result.append(suffixFromVisualColumn(line, insertMode ? resume : destCol + width, ColumnFormat::DisplayCells));
 	return result;
 }
 
@@ -716,35 +658,19 @@ std::size_t overwriteEndForLinePayload(const std::string &text, const std::vecto
 	return text.size();
 }
 
-void collectColumnEraseReplacements(const std::string &text, const std::vector<std::size_t> &starts, const MRFEBlockGeometry &geometry, std::vector<ColumnLineReplacement> &replacements) {
-	const std::size_t firstLine = std::min(geometry.line1, starts.empty() ? 0 : starts.size() - 1);
-	const std::size_t lastLine = std::min(geometry.line2, starts.empty() ? 0 : starts.size() - 1);
-
+void collectColumnRemoval(const std::string &text, const std::vector<std::size_t> &starts, const MRFEBlockGeometry &geometry, bool keepSpaces,
+                          std::vector<ColumnLineReplacement> &replacements) {
 	replacements.clear();
 	if (starts.empty() || geometry.col2 <= geometry.col1) return;
+	const std::size_t firstLine = std::min(geometry.line1, starts.size() - 1);
+	const std::size_t lastLine = std::min(geometry.line2, starts.size() - 1);
 	for (std::size_t line = firstLine; line <= lastLine; ++line) {
-		const std::size_t lineStart = starts[line];
-		const std::size_t lineEnd = lineContentEndForIndex(text, starts, line);
-		const std::string replacement = eraseVisualColumnsFromLine(std::string_view(text.data() + lineStart, lineEnd - lineStart), geometry.col1, geometry.col2);
-
-		if (replacement.size() != lineEnd - lineStart || replacement != std::string_view(text.data() + lineStart, lineEnd - lineStart))
-			replacements.push_back(ColumnLineReplacement{MRTextBufferModel::Range(lineStart, lineEnd), replacement});
-	}
-}
-
-void collectColumnClearReplacements(const std::string &text, const std::vector<std::size_t> &starts, const MRFEBlockGeometry &geometry, std::vector<ColumnLineReplacement> &replacements) {
-	const std::size_t firstLine = std::min(geometry.line1, starts.empty() ? 0 : starts.size() - 1);
-	const std::size_t lastLine = std::min(geometry.line2, starts.empty() ? 0 : starts.size() - 1);
-
-	replacements.clear();
-	if (starts.empty() || geometry.col2 <= geometry.col1) return;
-	for (std::size_t line = firstLine; line <= lastLine; ++line) {
-		const std::size_t lineStart = starts[line];
-		const std::size_t lineEnd = lineContentEndForIndex(text, starts, line);
-		const std::string replacement = clearVisualColumnsFromLine(std::string_view(text.data() + lineStart, lineEnd - lineStart), geometry.col1, geometry.col2);
-
-		if (replacement.size() != lineEnd - lineStart || replacement != std::string_view(text.data() + lineStart, lineEnd - lineStart))
-			replacements.push_back(ColumnLineReplacement{MRTextBufferModel::Range(lineStart, lineEnd), replacement});
+		const std::size_t start = starts[line];
+		const std::size_t end = lineContentEndForIndex(text, starts, line);
+		const std::string_view content(text.data() + start, end - start);
+		std::string replacement = keepSpaces ? clearVisualColumnsFromLine(content, geometry.col1, geometry.col2)
+		                                     : eraseVisualColumnsFromLine(content, geometry.col1, geometry.col2, ColumnFormat::DisplayCells);
+		if (replacement != content) replacements.push_back({MRTextBufferModel::Range(start, end), std::move(replacement)});
 	}
 }
 
@@ -760,10 +686,66 @@ std::string_view payloadView(const std::vector<char> &payload) {
 	return std::string_view(payload.data(), payload.size());
 }
 
-std::string_view payloadRowView(const std::vector<char> &payload, std::size_t row, std::size_t width) {
-	const std::size_t start = row * width;
-	if (width == 0 || start >= payload.size()) return std::string_view();
-	return std::string_view(payload.data() + start, std::min(width, payload.size() - start));
+// Byte offsets track subsequent edits. Normalization and redraw use the two
+// logical rows and the half-open display columns, including for a single row.
+void commitColumnCorners(MRFEBlockGeometry &block) {
+	block.mode = MRFEBlockMode::Column;
+	block.status = MRFEBlockStatus::Committed;
+	block.anchor = block.rangeStart;
+	block.cursor = block.rangeEnd;
+	block.virtualAnchorLine = false;
+	block.virtualCursorLine = false;
+	block.anchorLine = block.line1;
+	block.cursorLine = block.line2;
+	block.anchorColumn = block.col1;
+	block.cursorColumn = block.col2;
+}
+
+MRFEBlockGeometry placeColumnRows(std::string &text, const std::vector<std::size_t> &starts, std::size_t targetLine, int destCol,
+                                  const std::vector<char> &payload, const std::vector<std::size_t> &rowEnds, std::size_t rowCount,
+                                  std::size_t width, bool insertMode,
+                                  const std::string &separator, MRTextBufferModel::StagedTransaction *transaction) {
+	MRFEBlockGeometry block;
+	block.line1 = targetLine;
+	block.line2 = targetLine + rowCount - 1;
+	block.col1 = destCol;
+	block.col2 = destCol + static_cast<int>(width);
+
+	// The line table addresses the unchanged input. Each staged operation
+	// addresses the output of the preceding one. A local move commits once.
+	std::size_t output = starts[targetLine];
+	std::size_t end = output;
+	std::string moved;
+	std::size_t payloadStart = 0;
+	for (std::size_t row = 0; row < rowCount; ++row) {
+		const std::size_t line = targetLine + row;
+		const std::size_t start = line < starts.size() ? starts[line] : text.size();
+		if (row != 0) {
+			if (line < starts.size()) {
+				if (!transaction) moved.append(text, end, start - end);
+				output += start - end;
+			} else {
+				if (transaction) transaction->insert(output, separator);
+				else moved.append(separator);
+				output += separator.size();
+			}
+		}
+		end = line < starts.size() ? lineContentEndForIndex(text, starts, line) : text.size();
+		const std::string_view content(text.data() + start, end - start);
+		const std::size_t payloadEnd = rowEnds.empty() ? payloadStart + width : rowEnds[row];
+		const std::string_view cells(payload.data() + payloadStart, payloadEnd - payloadStart);
+		payloadStart = payloadEnd;
+		const std::string replacement = insertMode ? insertVisualColumnsIntoLine(content, destCol, cells)
+		                                           : replaceVisualColumnsInLine(content, destCol, width, cells);
+		if (row == 0) block.rangeStart = output + offsetInVisualLine(replacement, block.col1);
+		if (row + 1 == rowCount) block.rangeEnd = output + offsetInVisualLine(replacement, block.col2);
+		if (transaction) transaction->replace(MRTextBufferModel::Range(output, output + content.size()), replacement);
+		else moved.append(replacement);
+		output += replacement.size();
+	}
+	if (!transaction) text.replace(starts[targetLine], end - starts[targetLine], moved);
+	commitColumnCorners(block);
+	return block;
 }
 
 std::string lineSeparatorForText(const std::string &text) {
@@ -1067,9 +1049,15 @@ bool MRFEBlockOps::remapAfterEditorChange(MRFileEditor &editor) {
 		mGeometry.cursorColumn = std::max(0, static_cast<int>(editor.columnOfOffset(mGeometry.cursor)));
 	} else {
 		const std::size_t realLineCount = std::max<std::size_t>(1, editor.bufferModel().lineCount());
-		if (mGeometry.anchorLine < realLineCount && mGeometry.cursorLine < realLineCount) {
+		// Only a deliberately virtual row may remain beyond the new EOF.
+		// A real last row can move up when an earlier line break is deleted.
+		if (!mGeometry.virtualAnchorLine || mGeometry.anchorLine < realLineCount) {
 			mGeometry.anchorLine = editor.lineIndexOfOffset(mGeometry.anchor);
+			mGeometry.virtualAnchorLine = false;
+		}
+		if (!mGeometry.virtualCursorLine || mGeometry.cursorLine < realLineCount) {
 			mGeometry.cursorLine = editor.lineIndexOfOffset(mGeometry.cursor);
+			mGeometry.virtualCursorLine = false;
 		}
 	}
 	mGeometry.documentVersion = change.newVersion;
@@ -1162,6 +1150,7 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 	std::vector<std::size_t> starts;
 	std::vector<ColumnLineReplacement> columnReplacements;
 	MRFEArenaAllocator transferArena;
+	std::vector<std::size_t> columnRowEnds;
 	std::vector<char> payloadStorage;
 	MRFEBlockGeometry sourceGeometry;
 	MRFEBlockGeometry targetGeometry;
@@ -1204,7 +1193,9 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 	case MRFEBlockMode::None:
 		break;
 	}
-	if (!captureTransferPayload(editor, transferArena, errorText)) return false;
+	if (sourceGeometry.mode == MRFEBlockMode::Column) {
+		if (!captureColumnRows(text, starts, sourceGeometry, transferArena, &columnRowEnds)) return false;
+	} else if (!captureTransferPayload(editor, transferArena, errorText)) return false;
 	payloadStorage = transferArena.release();
 	const std::string_view payload = payloadView(payloadStorage);
 	if (payload.empty()) {
@@ -1212,10 +1203,10 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 		return false;
 	}
 
-	text = editor.snapshotText();
-	finalText = text;
+	if (sourceGeometry.mode == MRFEBlockMode::Line) text = editor.snapshotText();
 	switch (sourceGeometry.mode) {
 	case MRFEBlockMode::Stream: {
+		finalText = text;
 		const std::size_t eraseStart = sourceGeometry.rangeStart;
 		const std::size_t eraseEnd = sourceGeometry.rangeEnd;
 		const std::size_t eraseLength = eraseEnd - eraseStart;
@@ -1251,6 +1242,7 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 		break;
 	}
 	case MRFEBlockMode::Line: {
+		finalText = text;
 		starts = lineStartsForText(text);
 		const std::size_t targetLine = lineIndexForOffset(starts, targetCursor);
 		const std::size_t insertStart = starts.empty() ? 0 : starts[std::min(targetLine, starts.size() - 1)];
@@ -1282,16 +1274,15 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 		break;
 	}
 	case MRFEBlockMode::Column: {
-		starts = lineStartsForText(text);
 		const std::size_t targetLine = lineIndexForOffset(starts, targetCursor);
 		const std::size_t rowCount = sourceGeometry.line2 >= sourceGeometry.line1 ? sourceGeometry.line2 - sourceGeometry.line1 + 1 : 0;
 		const std::size_t width = sourceGeometry.col2 > sourceGeometry.col1 ? static_cast<std::size_t>(sourceGeometry.col2 - sourceGeometry.col1) : 0;
 		const bool rowsOverlap = targetLine <= sourceGeometry.line2 && targetLine + (rowCount == 0 ? 0 : rowCount - 1) >= sourceGeometry.line1;
 		const bool leaveColumnSpace = configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE";
 		int destCol = std::max(0, editor.displayedCursorColumn());
-		const std::string lineSeparator = lineSeparatorForText(finalText);
+		const std::string lineSeparator = lineSeparatorForText(text);
 
-		if (rowCount == 0 || width == 0 || payloadStorage.size() < rowCount * width) {
+		if (rowCount == 0 || width == 0 || rowCount > payloadStorage.size() / width || (!columnRowEnds.empty() && columnRowEnds.size() != rowCount)) {
 			if (errorText != nullptr) *errorText = "Column block payload geometry is invalid.";
 			return false;
 		}
@@ -1300,41 +1291,27 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 			return false;
 		}
 		if (!leaveColumnSpace && rowsOverlap && destCol >= sourceGeometry.col2) destCol -= static_cast<int>(width);
-		if (leaveColumnSpace) collectColumnClearReplacements(finalText, starts, sourceGeometry, columnReplacements);
-		else
-			collectColumnEraseReplacements(finalText, starts, sourceGeometry, columnReplacements);
-		for (std::size_t index = columnReplacements.size(); index > 0; --index) {
-			const ColumnLineReplacement &replacement = columnReplacements[index - 1];
-			finalText.replace(replacement.range.start, replacement.range.length(), replacement.text);
-		}
-		for (std::size_t row = 0; row < rowCount; ++row) {
-			const std::size_t line = targetLine + row;
-			starts = lineStartsForText(finalText);
-			while (line >= starts.size()) {
-				finalText.insert(finalText.size(), lineSeparator);
-				starts = lineStartsForText(finalText);
+		collectColumnRemoval(text, starts, sourceGeometry, leaveColumnSpace, columnReplacements);
+		if (!columnReplacements.empty()) {
+			finalText.reserve(text.size());
+			std::size_t offset = 0;
+			for (const ColumnLineReplacement &replacement : columnReplacements) {
+				finalText.append(text, offset, replacement.range.start - offset);
+				finalText.append(replacement.text);
+				offset = replacement.range.end;
 			}
-
-			const std::size_t lineStart = starts[line];
-			const std::size_t lineEnd = lineContentEndForIndex(finalText, starts, line);
-			const std::string_view rowPayload = payloadRowView(payloadStorage, row, width);
-			const std::string replacement = editor.insertModeEnabled() ? insertVisualColumnsIntoLine(std::string_view(finalText.data() + lineStart, lineEnd - lineStart), destCol, rowPayload) : replaceVisualColumnsInLine(std::string_view(finalText.data() + lineStart, lineEnd - lineStart), destCol, width, rowPayload);
-			finalText.replace(lineStart, lineEnd - lineStart, replacement);
-		}
-		starts = lineStartsForText(finalText);
-		targetGeometry = MRFEBlockGeometry();
-		targetGeometry.mode = MRFEBlockMode::Column;
-		targetGeometry.status = MRFEBlockStatus::Committed;
-		targetGeometry.line1 = targetLine;
-		targetGeometry.line2 = targetLine + rowCount - 1;
-		targetGeometry.col1 = destCol;
-		targetGeometry.col2 = destCol + static_cast<int>(width);
-		targetGeometry.rangeStart = offsetAtLineVisualColumn(finalText, starts, targetGeometry.line1, targetGeometry.col1);
-		targetGeometry.rangeEnd = offsetAtLineVisualColumn(finalText, starts, targetGeometry.line2, targetGeometry.col2);
-		targetGeometry.anchor = targetGeometry.rangeStart;
-		targetGeometry.cursor = targetGeometry.rangeEnd;
-		targetGeometry.anchorColumn = targetGeometry.col1;
-		targetGeometry.cursorColumn = targetGeometry.col2;
+			finalText.append(text, offset);
+			// Removing the only content between a CR and an LF can join them.
+			starts = lineStartsForText(finalText);
+			while (targetLine >= starts.size()) {
+				const bool joins = lineSeparator == "\n" && !finalText.empty() && finalText.back() == '\r';
+				finalText.append(lineSeparator);
+				if (!joins) starts.push_back(finalText.size());
+			}
+		} else
+			finalText = text;
+		targetGeometry = placeColumnRows(finalText, starts, targetLine, destCol, payloadStorage, columnRowEnds, rowCount, width,
+		                                 editor.insertModeEnabled(), lineSeparator, nullptr);
 		cursor = targetGeometry.rangeStart;
 		break;
 	}
@@ -1411,9 +1388,7 @@ bool MRFEBlockOps::executeDelete(MRFileEditor &editor, std::string *errorText) {
 		cursor = mGeometry.rangeStart;
 		break;
 	case MRFEBlockMode::Column:
-		if (configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE") collectColumnClearReplacements(text, starts, mGeometry, columnReplacements);
-		else
-			collectColumnEraseReplacements(text, starts, mGeometry, columnReplacements);
+		collectColumnRemoval(text, starts, mGeometry, configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE", columnReplacements);
 		cursor = mGeometry.rangeStart;
 		if (!columnReplacements.empty()) cursor = columnReplacements.front().range.start;
 		break;
@@ -1632,8 +1607,6 @@ bool MRFEBlockOps::shiftCurrentColumnBlockHorizontally(MRFileEditor &editor, int
 	std::string text;
 	std::vector<std::size_t> starts;
 	std::vector<ColumnLineReplacement> columnReplacements;
-	MRFEArenaAllocator payloadArena;
-	std::vector<char> payloadStorage;
 	MRFEBlockGeometry targetGeometry;
 	std::size_t cursor = 0;
 	MRTextBufferModel::StagedTransaction transaction(editor.readSnapshot(), destCol > mGeometry.col1 ? "indent-column-block" : "shift-column-block");
@@ -1665,31 +1638,23 @@ bool MRFEBlockOps::shiftCurrentColumnBlockHorizontally(MRFileEditor &editor, int
 		editor.setCursorOffset(mGeometry.rangeStart);
 		return true;
 	}
-	if (!captureTransferPayload(editor, payloadArena, errorText)) return false;
-	payloadStorage = payloadArena.release();
-	if (payloadStorage.size() < rowCount * width) {
+	text = editor.snapshotText();
+	starts = lineStartsForText(text);
+	if (mGeometry.line2 >= starts.size()) {
 		if (errorText != nullptr) *errorText = "Column block payload geometry is invalid.";
 		return false;
 	}
-	text = editor.snapshotText();
-	starts = lineStartsForText(text);
-	if (starts.empty() || mGeometry.line1 >= starts.size()) {
-		if (errorText != nullptr) *errorText = "Column block range is outside the editor buffer.";
-		return false;
-	}
 	const std::size_t firstLine = mGeometry.line1;
-	const std::size_t lastLine = std::min(mGeometry.line2, starts.size() - 1);
+	const std::size_t lastLine = mGeometry.line2;
+	const bool keepSpaces = configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE";
+	const bool insertMode = mode == ColumnHorizontalShiftMode::UseEditorInsertMode && editor.insertModeEnabled();
 	for (std::size_t line = firstLine; line <= lastLine; ++line) {
-		const std::size_t row = line - firstLine;
 		const std::size_t lineStart = starts[line];
 		const std::size_t lineEnd = lineContentEndForIndex(text, starts, line);
-		const std::string_view rowPayload = payloadRowView(payloadStorage, row, width);
-		const bool insertMode = mode == ColumnHorizontalShiftMode::UseEditorInsertMode && editor.insertModeEnabled();
-		const bool keepSpaces = configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE";
-		const std::string replacement = moveVisualColumnsWithinLine(std::string_view(text.data() + lineStart, lineEnd - lineStart), mGeometry.col1, mGeometry.col2, targetCol, rowPayload, insertMode, keepSpaces);
-
-		if (replacement.size() != lineEnd - lineStart || replacement != std::string_view(text.data() + lineStart, lineEnd - lineStart))
-			columnReplacements.push_back(ColumnLineReplacement{MRTextBufferModel::Range(lineStart, lineEnd), replacement});
+		const std::string_view content(text.data() + lineStart, lineEnd - lineStart);
+		const std::string rowPayload = visualColumnsFromLine(content, mGeometry.col1, mGeometry.col2, ColumnFormat::DisplayCells);
+		std::string replacement = moveVisualColumnsWithinLine(content, mGeometry, targetCol, rowPayload, insertMode, keepSpaces);
+		if (replacement != content) columnReplacements.push_back({MRTextBufferModel::Range(lineStart, lineEnd), std::move(replacement)});
 	}
 	if (!columnReplacements.empty()) {
 		stageColumnLineReplacements(transaction, columnReplacements);
@@ -1700,17 +1665,16 @@ bool MRFEBlockOps::shiftCurrentColumnBlockHorizontally(MRFileEditor &editor, int
 		}
 		text = editor.snapshotText();
 		starts = lineStartsForText(text);
-	} else
-		text = editor.snapshotText();
+	}
+	// Overwriting to the right after closing the source gap shifts the
+	// insertion point left by the removed width.
+	const bool closesGap = !insertMode && !keepSpaces && targetCol >= mGeometry.col2;
 	targetGeometry = mGeometry;
-	targetGeometry.col1 = targetCol;
-	targetGeometry.col2 = targetCol + static_cast<int>(width);
-	targetGeometry.anchorColumn = targetGeometry.col1;
-	targetGeometry.cursorColumn = targetGeometry.col2;
+	targetGeometry.col1 = closesGap ? targetCol - static_cast<int>(width) : targetCol;
+	targetGeometry.col2 = targetGeometry.col1 + static_cast<int>(width);
 	targetGeometry.rangeStart = offsetAtLineVisualColumn(text, starts, targetGeometry.line1, targetGeometry.col1);
 	targetGeometry.rangeEnd = offsetAtLineVisualColumn(text, starts, targetGeometry.line2, targetGeometry.col2);
-	targetGeometry.anchor = targetGeometry.rangeStart;
-	targetGeometry.cursor = targetGeometry.rangeEnd;
+	commitColumnCorners(targetGeometry);
 	mGeometry = targetGeometry;
 	mGeometry.documentVersion = editor.documentVersion();
 	applySelection(editor);
@@ -1750,9 +1714,7 @@ bool MRFEBlockOps::removeCurrentBlockForMove(MRFileEditor &editor, std::string *
 		cursor = mGeometry.rangeStart;
 		break;
 	case MRFEBlockMode::Column:
-		if (configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE") collectColumnClearReplacements(text, starts, mGeometry, columnReplacements);
-		else
-			collectColumnEraseReplacements(text, starts, mGeometry, columnReplacements);
+		collectColumnRemoval(text, starts, mGeometry, configuredEditSetupSettings().columnBlockMove == "LEAVE_SPACE", columnReplacements);
 		cursor = mGeometry.rangeStart;
 		if (!columnReplacements.empty()) cursor = columnReplacements.front().range.start;
 		break;
@@ -1859,12 +1821,7 @@ bool MRFEBlockOps::captureTransferPayload(MRFileEditor &editor, MRFEArenaAllocat
 		if (!arena.assign(std::string_view(text.data() + mGeometry.rangeStart, mGeometry.rangeEnd - mGeometry.rangeStart))) return false;
 		return true;
 	case MRFEBlockMode::Column: {
-		const std::vector<std::size_t> starts = lineStartsForText(text);
-
-		for (std::size_t line = mGeometry.line1; line <= mGeometry.line2 && line < starts.size(); ++line) {
-			if (!appendColumnVisualCells(text, starts, line, mGeometry.col1, mGeometry.col2, arena)) return false;
-		}
-		return true;
+		return captureColumnRows(text, lineStartsForText(text), mGeometry, arena);
 	}
 	case MRFEBlockMode::None:
 		if (errorText != nullptr) *errorText = "No block mode selected.";
@@ -1876,7 +1833,12 @@ bool MRFEBlockOps::captureTransferPayload(MRFileEditor &editor, MRFEArenaAllocat
 
 bool MRFEBlockOps::prepareTransferMessage(MRFileEditor &editor, int sourceWindowId, int targetWindowId, TransferMode mode, MRFEArenaAllocator &arena, TransferMessage &message, std::string *errorText) {
 	message = TransferMessage();
-	if (!captureTransferPayload(editor, arena, errorText)) return false;
+	if (mGeometry.mode == MRFEBlockMode::Column && hasVisibleBlock()) {
+		normalize(editor);
+		const std::string text = editor.snapshotText();
+		arena.clear();
+		if (!captureColumnRows(text, lineStartsForText(text), mGeometry, arena, &message.columnRowEnds)) return false;
+	} else if (!captureTransferPayload(editor, arena, errorText)) return false;
 	message.sourceWindowId = sourceWindowId;
 	message.targetWindowId = targetWindowId;
 	message.mode = mode;
@@ -1982,49 +1944,20 @@ bool MRFEBlockOps::insertTransferMessage(MRFileEditor &editor, const TransferMes
 		const int destCol = std::max(0, editor.displayedCursorColumn());
 		const std::string lineSeparator = lineSeparatorForText(working);
 
-		if (rowCount == 0 || width == 0 || message.payload.size() < rowCount * width) {
+		if (rowCount == 0 || width == 0 || rowCount > message.payload.size() / width ||
+		    (!message.columnRowEnds.empty() && message.columnRowEnds.size() != rowCount)) {
 			if (errorText != nullptr) *errorText = "Column block payload geometry is invalid.";
 			return false;
 		}
-		for (std::size_t row = 0; row < rowCount; ++row) {
-			std::size_t line = targetLine + row;
-			starts = lineStartsForText(working);
-			while (line >= starts.size()) {
-				transaction.insert(working.size(), lineSeparator);
-				working.insert(working.size(), lineSeparator);
-				starts = lineStartsForText(working);
-			}
-
-			const std::size_t lineStart = starts[line];
-			const std::size_t lineEnd = lineContentEndForIndex(working, starts, line);
-			const std::string_view rowPayload = payloadRowView(message.payload, row, width);
-			const std::string replacement = editor.insertModeEnabled() ? insertVisualColumnsIntoLine(std::string_view(working.data() + lineStart, lineEnd - lineStart), destCol, rowPayload) : replaceVisualColumnsInLine(std::string_view(working.data() + lineStart, lineEnd - lineStart), destCol, width, rowPayload);
-			transaction.replace(MRTextBufferModel::Range(lineStart, lineEnd), replacement);
-			working.replace(lineStart, lineEnd - lineStart, replacement);
-		}
-		starts = lineStartsForText(working);
-		rangeStart = offsetAtLineVisualColumn(working, starts, targetLine, destCol);
-		const std::size_t lastLine = targetLine + rowCount - 1;
-		rangeEnd = offsetAtLineVisualColumn(working, starts, lastLine, destCol + static_cast<int>(width));
-		cursor = rangeStart;
+		const MRFEBlockGeometry target = placeColumnRows(working, starts, targetLine, destCol, message.payload, message.columnRowEnds,
+		                                                 rowCount, width, editor.insertModeEnabled(), lineSeparator, &transaction);
+		cursor = target.rangeStart;
 		if (!editor.applyStagedTransaction(transaction, cursor, cursor, cursor, true).applied()) {
 			if (errorText != nullptr) *errorText = operationError;
 			return false;
 		}
-		mGeometry = MRFEBlockGeometry();
-		mGeometry.mode = MRFEBlockMode::Column;
-		mGeometry.status = MRFEBlockStatus::Committed;
+		mGeometry = target;
 		mGeometry.documentVersion = editor.documentVersion();
-		mGeometry.anchor = rangeStart;
-		mGeometry.cursor = rangeEnd;
-		mGeometry.rangeStart = rangeStart;
-		mGeometry.rangeEnd = rangeEnd;
-		mGeometry.line1 = targetLine;
-		mGeometry.line2 = lastLine;
-		mGeometry.col1 = destCol;
-		mGeometry.col2 = destCol + static_cast<int>(width);
-		mGeometry.anchorColumn = destCol;
-		mGeometry.cursorColumn = destCol + static_cast<int>(width);
 		applySelection(editor);
 		applyOverlay(editor);
 		return true;
@@ -2089,6 +2022,8 @@ void MRFEBlockOps::normalize(MRFileEditor &editor) {
 		const std::size_t realLineCount = std::max<std::size_t>(1, editor.bufferModel().lineCount());
 		const std::size_t anchorLine = mGeometry.anchorLine;
 		const std::size_t cursorLine = mGeometry.cursorLine;
+		mGeometry.virtualAnchorLine = anchorLine >= realLineCount;
+		mGeometry.virtualCursorLine = cursorLine >= realLineCount;
 		const std::size_t realLine1 = std::min(std::min(anchorLine, cursorLine), realLineCount - 1);
 		const std::size_t realLine2 = std::min(std::max(anchorLine, cursorLine), realLineCount - 1);
 		mGeometry.line1 = std::min(anchorLine, cursorLine);
