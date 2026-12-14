@@ -60,12 +60,19 @@ SearchPreviewParts buildSearchPreview(const std::string &text, std::size_t start
 		}
 	}
 
-	const std::size_t lineStart = text.rfind('\n', highlightStart == 0 ? 0 : highlightStart - 1);
+	// A list entry only needs the preview window. Searching the rest of a
+	// long line for every hit makes dense result lists quadratic.
+	constexpr std::size_t previewMargin = 24;
+	const std::size_t windowLimit = highlightEnd + std::min(previewMargin, text.size() - highlightEnd);
+	const std::size_t lineStart = includeContext || highlightStart <= previewMargin
+	                                  ? text.rfind('\n', highlightStart == 0 ? 0 : highlightStart - 1)
+	                                  : std::string::npos;
 	const std::size_t left = (lineStart == std::string::npos) ? 0 : lineStart + 1;
-	const std::size_t lineEnd = text.find('\n', highlightStart);
-	const std::size_t right = (lineEnd == std::string::npos) ? text.size() : lineEnd;
-	const std::size_t windowLeft = highlightStart > 24 ? highlightStart - 24 : left;
-	const std::size_t windowRight = std::min(right, highlightEnd + 24);
+	const std::string_view visible(text.data(), includeContext ? text.size() : windowLimit);
+	const std::size_t lineEnd = visible.find('\n', highlightStart);
+	const std::size_t right = lineEnd == std::string_view::npos ? visible.size() : lineEnd;
+	const std::size_t windowLeft = highlightStart > previewMargin ? highlightStart - previewMargin : left;
+	const std::size_t windowRight = std::min(right, windowLimit);
 	SearchPreviewParts parts;
 	parts.text.assign(text, windowLeft, highlightStart - windowLeft);
 	parts.matchOffset = parts.text.size();

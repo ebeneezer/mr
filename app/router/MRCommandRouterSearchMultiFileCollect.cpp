@@ -22,13 +22,9 @@ namespace {
 constexpr std::size_t kSnapshotCopyChunkSize = 64 * 1024;
 constexpr std::chrono::milliseconds kProgressInterval(50);
 
-struct MultiFileSearchCandidate {
-	std::string normalizedPath;
-	bool inMemory = false;
-	std::size_t documentId = 0;
-	std::size_t version = 0;
-	mr::editor::ReadSnapshot snapshot;
-};
+// The task owns the immutable sources throughout collection and matching.
+// A null source identifies a disk file. Only owned results leave the task.
+using MultiFileSearchCandidates = std::map<std::string, const MultiFileSearchMemorySource *>;
 
 class SearchProgressReporter {
   public:
@@ -70,21 +66,22 @@ std::vector<std::string> splitFilespecTokens(std::string_view literal) {
 
 bool filespecMatchesPath(const std::filesystem::path &candidatePath, const std::filesystem::path &startingPath, const std::vector<std::string> &tokens) {
 	std::string baseName = candidatePath.filename().string();
-	std::error_code relEc;
+	bool relativePathResolved = startingPath.empty();
 	std::string relativeText;
 	std::string fullText;
 
-	if (!startingPath.empty()) {
-		const std::filesystem::path relativePath = std::filesystem::relative(candidatePath, startingPath, relEc);
-		if (!relEc) relativeText = relativePath.lexically_normal().string();
-	}
-	for (char &ch : relativeText)
-		if (ch == '\\') ch = '/';
 	for (const std::string &token : tokens) {
 		const bool hasPathSeparator = token.find('/') != std::string::npos;
 		const char *subject = nullptr;
 
 		if (hasPathSeparator) {
+			if (!relativePathResolved) {
+				std::error_code ec;
+				const std::filesystem::path relativePath = std::filesystem::relative(candidatePath, startingPath, ec);
+				if (!ec) relativeText = relativePath.lexically_normal().string();
+				std::replace(relativeText.begin(), relativeText.end(), '\\', '/');
+				relativePathResolved = true;
+			}
 			if (!relativeText.empty() && relativeText != "." && relativeText.rfind("../", 0) != 0 && relativeText != "..") subject = relativeText.c_str();
 			else {
 				if (fullText.empty()) fullText = normalizedSearchPath(candidatePath);
@@ -97,36 +94,12 @@ bool filespecMatchesPath(const std::filesystem::path &candidatePath, const std::
 	return false;
 }
 
-void appendCandidateUnique(const std::filesystem::path &path, const MultiFileSearchMemorySource *memorySource, std::vector<MultiFileSearchCandidate> &outCandidates, std::map<std::string, std::size_t> &seen) {
-	const std::string normalized = memorySource != nullptr ? memorySource->normalizedPath : normalizedSearchPath(path);
-	auto it = seen.find(normalized);
-
-	if (normalized.empty()) return;
-	if (it != seen.end()) {
-		if (memorySource != nullptr) {
-			MultiFileSearchCandidate &candidate = outCandidates[it->second];
-			candidate.inMemory = true;
-			candidate.documentId = memorySource->documentId;
-			candidate.version = memorySource->version;
-			candidate.snapshot = memorySource->snapshot;
-		}
-		return;
-	}
-
-	MultiFileSearchCandidate candidate;
-	candidate.normalizedPath = normalized;
-	if (memorySource != nullptr) {
-		candidate.inMemory = true;
-		candidate.documentId = memorySource->documentId;
-		candidate.version = memorySource->version;
-		candidate.snapshot = memorySource->snapshot;
-	}
-	seen.emplace(normalized, outCandidates.size());
-	outCandidates.push_back(std::move(candidate));
+void appendDiskCandidate(const std::filesystem::path &path, MultiFileSearchCandidates &candidates) {
+	std::string normalized = normalizedSearchPath(path);
+	if (!normalized.empty()) candidates.try_emplace(std::move(normalized), nullptr);
 }
 
-bool collectMultiFileSearchCandidates(const MRMultiSearchDialogOptions &options, const std::vector<MultiFileSearchMemorySource> &memorySources, const mr::coprocessor::TaskInfo &info, SearchProgressReporter &progress, std::vector<MultiFileSearchCandidate> &candidates) {
-	std::map<std::string, std::size_t> seen;
+bool collectMultiFileSearchCandidates(const MRMultiSearchDialogOptions &options, const std::vector<MultiFileSearchMemorySource> &memorySources, const mr::coprocessor::TaskInfo &info, SearchProgressReporter &progress, MultiFileSearchCandidates &candidates) {
 	const std::vector<std::string> filespecTokens = splitFilespecTokens(options.filespec);
 	std::filesystem::path startingPath;
 	std::error_code ec;
@@ -134,14 +107,7 @@ bool collectMultiFileSearchCandidates(const MRMultiSearchDialogOptions &options,
 	candidates.clear();
 	progress.post("Collecting", 0, 0, 0, true);
 
-	if (options.restrictToWorkspace) {
-		for (const MultiFileSearchMemorySource &source : memorySources) {
-			if (info.cancelRequested()) return false;
-			if (!filespecMatchesPath(source.normalizedPath, std::filesystem::path(), filespecTokens)) continue;
-			appendCandidateUnique(source.normalizedPath, &source, candidates, seen);
-			progress.post("Collecting", candidates.size(), 0, 0);
-		}
-	} else {
+	if (!options.restrictToWorkspace) {
 		startingPath = normalizeConfiguredPathInput(options.startingPath);
 		if (startingPath.empty()) {
 			startingPath = std::filesystem::current_path(ec);
@@ -149,7 +115,7 @@ bool collectMultiFileSearchCandidates(const MRMultiSearchDialogOptions &options,
 		}
 		startingPath = startingPath.lexically_normal();
 		if (std::filesystem::is_regular_file(startingPath, ec) && !ec) {
-			if (filespecMatchesPath(startingPath, startingPath.parent_path(), filespecTokens)) appendCandidateUnique(startingPath, nullptr, candidates, seen);
+			if (filespecMatchesPath(startingPath, startingPath.parent_path(), filespecTokens)) appendDiskCandidate(startingPath, candidates);
 		} else {
 			ec.clear();
 			if (std::filesystem::is_directory(startingPath, ec) && !ec) {
@@ -162,7 +128,7 @@ bool collectMultiFileSearchCandidates(const MRMultiSearchDialogOptions &options,
 							ec.clear();
 							continue;
 						}
-						if (filespecMatchesPath(it->path(), startingPath, filespecTokens)) appendCandidateUnique(it->path(), nullptr, candidates, seen);
+						if (filespecMatchesPath(it->path(), startingPath, filespecTokens)) appendDiskCandidate(it->path(), candidates);
 						progress.post("Collecting", candidates.size(), 0, 0);
 					}
 				} else {
@@ -174,22 +140,21 @@ bool collectMultiFileSearchCandidates(const MRMultiSearchDialogOptions &options,
 							ec.clear();
 							continue;
 						}
-						if (filespecMatchesPath(it->path(), startingPath, filespecTokens)) appendCandidateUnique(it->path(), nullptr, candidates, seen);
+						if (filespecMatchesPath(it->path(), startingPath, filespecTokens)) appendDiskCandidate(it->path(), candidates);
 						progress.post("Collecting", candidates.size(), 0, 0);
 					}
 				}
 			}
 		}
-
-		if (options.searchFilesInMemory) {
-			for (const MultiFileSearchMemorySource &source : memorySources) {
-				if (info.cancelRequested()) return false;
-				if (!filespecMatchesPath(source.normalizedPath, startingPath, filespecTokens)) continue;
-				appendCandidateUnique(source.normalizedPath, &source, candidates, seen);
-			}
+	}
+	if (options.restrictToWorkspace || options.searchFilesInMemory) {
+		for (const MultiFileSearchMemorySource &source : memorySources) {
+			if (info.cancelRequested()) return false;
+			if (!filespecMatchesPath(source.normalizedPath, startingPath, filespecTokens)) continue;
+			if (!source.normalizedPath.empty()) candidates.insert_or_assign(source.normalizedPath, &source);
+			if (options.restrictToWorkspace) progress.post("Collecting", candidates.size(), 0, 0);
 		}
 	}
-	std::sort(candidates.begin(), candidates.end(), [](const MultiFileSearchCandidate &lhs, const MultiFileSearchCandidate &rhs) { return lhs.normalizedPath < rhs.normalizedPath; });
 	progress.post("Collecting", candidates.size(), candidates.size(), 0, true);
 	return !info.cancelRequested();
 }
@@ -218,7 +183,7 @@ MultiFileCollectOutcome collectMultiFileSession(MultiFileSearchSession &session,
 	std::atomic_bool fallbackCancel(false);
 	const std::atomic_bool &cancelFlag = info.cancelFlag != nullptr ? *info.cancelFlag : fallbackCancel;
 	SearchProgressReporter progress(info);
-	std::vector<MultiFileSearchCandidate> candidates;
+	MultiFileSearchCandidates candidates;
 	pcre2_code *code = nullptr;
 	std::string regexError;
 	const MRSearchTextType textType = options.wholeWords ? MRSearchTextType::Word : (options.regularExpressions ? MRSearchTextType::Pcre : MRSearchTextType::Literal);
@@ -250,7 +215,7 @@ MultiFileCollectOutcome collectMultiFileSession(MultiFileSearchSession &session,
 	}
 
 	progress.post("Searching", 0, candidates.size(), 0, true);
-	for (const MultiFileSearchCandidate &candidate : candidates) {
+	for (const auto &[path, source] : candidates) {
 		MultiFileSearchFileResult file;
 		std::string text;
 		std::string readError;
@@ -262,19 +227,19 @@ MultiFileCollectOutcome collectMultiFileSession(MultiFileSearchSession &session,
 			errorText.clear();
 			return MultiFileCollectOutcome::Cancelled;
 		}
-		if (candidate.inMemory) {
-			if (!materializeSnapshotCancellable(candidate.snapshot, cancelFlag, text)) {
+		if (source != nullptr) {
+			if (!materializeSnapshotCancellable(source->snapshot, cancelFlag, text)) {
 				pcre2_code_free(code);
 				errorText.clear();
 				return MultiFileCollectOutcome::Cancelled;
 			}
-		} else if (!readTextFileCancellable(candidate.normalizedPath, text, readError, cancelFlag, readCancelled)) {
+		} else if (!readTextFileCancellable(path, text, readError, cancelFlag, readCancelled)) {
 			pcre2_code_free(code);
 			if (readCancelled) {
 				errorText.clear();
 				return MultiFileCollectOutcome::Cancelled;
 			}
-			errorText = readError.empty() ? "Unable to read file: " + candidate.normalizedPath : readError;
+			errorText = readError.empty() ? "Unable to read file: " + path : readError;
 			return MultiFileCollectOutcome::Error;
 		}
 		++filesSearched;
@@ -291,12 +256,14 @@ MultiFileCollectOutcome collectMultiFileSession(MultiFileSearchSession &session,
 		}
 		totalHits += matches.size();
 		if (!matches.empty()) {
-			file.normalizedPath = candidate.normalizedPath;
-			file.fileName = baseNameFromPath(candidate.normalizedPath);
+			file.normalizedPath = path;
+			file.fileName = baseNameFromPath(path);
 			file.matches.swap(matches);
-			file.startedInMemory = candidate.inMemory;
-			file.startedDocumentId = candidate.documentId;
-			file.startedDocumentVersion = candidate.version;
+			if (source != nullptr) {
+				file.startedInMemory = true;
+				file.startedDocumentId = source->documentId;
+				file.startedDocumentVersion = source->version;
+			}
 			session.files.push_back(std::move(file));
 		}
 		progress.post("Searching", filesSearched, candidates.size(), totalHits);

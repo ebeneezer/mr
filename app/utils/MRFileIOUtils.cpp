@@ -264,7 +264,7 @@ bool readTextFile(const std::string &path, std::string &out, std::string &outErr
 
 bool readTextFileCancellable(const std::string &path, std::string &out, std::string &outError, const std::atomic_bool &cancelFlag, bool &cancelled) {
 	constexpr std::size_t kReadChunkSize = 64 * 1024;
-	std::array<char, kReadChunkSize> buffer{};
+	std::array<char, kReadChunkSize> buffer;
 	struct stat st {};
 	int fd = -1;
 
