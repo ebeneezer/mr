@@ -414,7 +414,7 @@ bool collectEditorSearchMatches(MREditWindow *win, const std::string &pattern, c
 		editor->clearFindMarkerRanges();
 		return false;
 	}
-	const std::string text = editor->snapshotText();
+	const std::string &text = editor->bufferModel().text();
 	std::size_t rangeStart = 0;
 	std::size_t rangeEnd = text.size();
 	if (options.restrictToMarkedBlock) {

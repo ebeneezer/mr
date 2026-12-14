@@ -20,16 +20,7 @@ namespace mrvm_runtime {
 
 using Value = VirtualMachine::Value;
 
-struct SearchMatchSnapshot {
-	bool valid;
-	std::string fileName;
-	std::string foundText;
-	int foundX;
-	int foundY;
-
-	SearchMatchSnapshot() : valid(false), fileName(), foundText(), foundX(0), foundY(0) {
-	}
-};
+enum class MRVMSystemVariable;
 
 MREditWindow *activeMacroEditWindow();
 MREditWindow *macroEditorCommandWindow();
@@ -50,13 +41,12 @@ bool currentRuntimeIgnoreCase() noexcept;
 int currentRegexStatusValue();
 bool setCurrentRegexStatus(bool enabled);
 bool currentRuntimeTabExpand() noexcept;
-SearchMatchSnapshot currentSearchMatchSnapshot();
+Value currentSearchMatchValue(MRVMSystemVariable variable);
 Value loadCurrentFileState(const std::string &key);
 std::string getEnvironmentValue(const std::string &entryName);
 int findFirstFileMatch(const std::string &pattern);
 int findNextFileMatch();
-std::size_t searchLimitForward(const std::string &text, std::size_t start, int numLines);
-std::size_t searchLimitBackward(const std::string &text, std::size_t start, int numLines);
+std::size_t findDocumentByte(const mr::editor::TextDocument &document, std::size_t cursor, char byte, int count, bool backward);
 bool searchEditorForward(MRFileEditor *editor, const std::string &needle, int numLines, bool ignoreCase, std::size_t &matchStart, std::size_t &matchEnd);
 bool searchEditorBackward(MRFileEditor *editor, const std::string &needle, int numLines, bool ignoreCase, std::size_t &matchStart, std::size_t &matchEnd);
 bool replaceLastSearch(MRFileEditor *editor, const std::string &replacement);

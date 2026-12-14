@@ -103,34 +103,6 @@ thread_local MRMacroExecutionSessionId g_executionSessionId = 0;
 namespace mrvm_runtime {
 using Value = VirtualMachine::Value;
 
-std::size_t searchLimitForward(const std::string &text, std::size_t start, int numLines) {
-	if (numLines <= 0) return text.size();
-	std::size_t pos = start;
-	int remaining = numLines;
-	while (pos < text.size()) {
-		if (text[pos] == '\n') {
-			--remaining;
-			if (remaining == 0) return pos;
-		}
-		++pos;
-	}
-	return text.size();
-}
-
-std::size_t searchLimitBackward(const std::string &text, std::size_t start, int numLines) {
-	if (numLines <= 0) return 0;
-	std::size_t pos = std::min(start, text.size());
-	int remaining = numLines;
-	while (pos > 0) {
-		--pos;
-		if (text[pos] == '\n') {
-			--remaining;
-			if (remaining == 0) return pos + 1;
-		}
-	}
-	return 0;
-}
-
 void appendUniqueString(std::vector<std::string> &values, const std::string &value) {
 	if (value.empty()) return;
 	if (std::find(values.begin(), values.end(), value) == values.end()) values.push_back(value);

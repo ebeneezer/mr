@@ -90,10 +90,13 @@ bool MRFileEditor::adoptReadOnlyProjectionText(const std::shared_ptr<const std::
 	return syncAfterCommittedDocument(0, 0, 0, false, &result.change);
 }
 
-MRTextBufferModel::CommitResult MRFileEditor::applyStagedTransaction(const MRTextBufferModel::StagedTransaction &transaction, std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState) {
+MRTextBufferModel::CommitResult MRFileEditor::applyStagedTransaction(const MRTextBufferModel::StagedTransaction &transaction, std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState, ChangeScope scope) {
 	pushUndoSnapshot();
 	MRTextBufferModel::CommitResult result = mBufferModel.tryApplyStagedTransaction(transaction);
 	if (result.applied()) {
+		// A local block move still invalidates the full display and marker range.
+		if (scope == ChangeScope::WholeDocument)
+			result.change.touchedRange = MRTextBufferModel::Range(0, std::max(result.change.oldLength, result.change.newLength));
 		mBufferModel.updateUndoTopChangeSet(result.change);
 		syncAfterCommittedDocument(cursorPos, selStart, selEnd, modifiedState, &result.change);
 	}

@@ -31,10 +31,7 @@ std::string searchSeedFromCurrentSelection() {
 	end = editor->selectionEndOffset();
 	if (end < start) std::swap(start, end);
 	if (start >= end) return std::string();
-	text = editor->snapshotText();
-	if (start >= text.size()) return std::string();
-	end = std::min(end, text.size());
-	text = text.substr(start, end - start);
+	text = editor->bufferModel().document().rangeText({start, end});
 	for (char &ch : text) {
 		const unsigned char uch = static_cast<unsigned char>(ch);
 		if (ch == '\r' || ch == '\n' || ch == '\t' || uch < 32) ch = ' ';

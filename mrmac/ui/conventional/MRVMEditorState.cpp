@@ -1,6 +1,7 @@
 #include "MRVMEditor.hpp"
 
 #include "../../vm/MRVMRuntimeInternal.hpp"
+#include "../../vm/MRVMSystemVariableCatalog.hpp"
 #include "../../vm/MRVMProcessRuntime.hpp"
 #include "../../vm/MRVMValue.hpp"
 #include "MRVMScreen.hpp"
@@ -24,6 +25,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace mrvm_runtime {
@@ -109,11 +111,6 @@ void setRuntimeErrorLevel(int value) {
 		mrvmStoreRuntimeStateInt("execution", "errorLevel", value);
 }
 
-static char normalizeSearchChar(char c, bool ignoreCase) noexcept {
-	if (!ignoreCase) return c;
-	return static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-}
-
 bool backgroundMacroCancelRequested() noexcept {
 	return g_backgroundMacroCancelFlag != nullptr && g_backgroundMacroCancelFlag->load(std::memory_order_acquire);
 }
@@ -154,48 +151,61 @@ bool currentRuntimeTabExpand() noexcept {
 	return session != nullptr ? session->tabExpand : mrvmRuntimeStateInt("options", "tabExpand", 1) != 0;
 }
 
-void computeLineColumnForOffset(const std::string &text, std::size_t offset, int &line, int &column) {
-	line = 1;
-	column = 1;
-	offset = std::min(offset, text.size());
-	for (std::size_t i = 0; i < offset; ++i) {
-		if (text[i] == '\n') {
-			++line;
-			column = 1;
-		} else
-			++column;
+// MRMac search coordinates count LF separators and bytes, including tabs
+// and standalone CR. The editor's visual line and column rules differ.
+std::size_t findDocumentByte(const mr::editor::TextDocument &document, std::size_t cursor, char byte, int count, bool backward) {
+	cursor = document.clampOffset(cursor);
+	const std::size_t pieces = document.pieceCount();
+	std::size_t edge = backward ? document.length() : 0;
+	for (std::size_t i = 0; i < pieces; ++i) {
+		const auto piece = document.pieceChunk(backward ? pieces - 1 - i : i);
+		const std::size_t start = backward ? edge - piece.length : edge;
+		edge = backward ? start : start + piece.length;
+		if (backward ? start >= cursor : edge <= cursor) continue;
+		const std::string_view text(piece.data, piece.length);
+		std::size_t pos = backward ? std::min(cursor - start, piece.length) : (cursor > start ? cursor - start : 0);
+		while (backward ? pos > 0 : pos < text.size()) {
+			const std::size_t found = backward ? text.rfind(byte, pos - 1) : text.find(byte, pos);
+			if (found == std::string_view::npos) break;
+			if (--count == 0) return start + found;
+			pos = backward ? found : found + 1;
+		}
 	}
+	return std::string::npos;
 }
 
-SearchMatchSnapshot currentSearchMatchSnapshot() {
-	SearchMatchSnapshot snapshot;
-	BackgroundEditSession *session = currentBackgroundEditSession();
-
-	if (session != nullptr) {
-		const std::string &text = session->document.text();
-		if (!session->lastSearchValid || session->lastSearchEnd < session->lastSearchStart || session->lastSearchEnd > text.size()) return snapshot;
-		snapshot.valid = true;
-		snapshot.fileName = session->fileName;
-		snapshot.foundText = text.substr(session->lastSearchStart, session->lastSearchEnd - session->lastSearchStart);
-		computeLineColumnForOffset(text, session->lastSearchStart, snapshot.foundY, snapshot.foundX);
-		return snapshot;
+Value currentSearchMatchValue(MRVMSystemVariable variable) {
+	const BackgroundEditSession *session = currentBackgroundEditSession();
+	const mr::editor::TextDocument *document = nullptr;
+	std::size_t start = 0;
+	std::size_t end = 0;
+	if (session) {
+		if (session->lastSearchValid) document = &session->document;
+		start = session->lastSearchStart;
+		end = session->lastSearchEnd;
+	} else if (mrvmRuntimeStateInt("lastSearch", "valid") != 0) {
+		MREditWindow *win = findEditWindowByBufferId(mrvmRuntimeStateInt("lastSearch", "bufferId"));
+		MRFileEditor *editor = win ? win->getEditor() : nullptr;
+		if (editor) document = &editor->bufferModel().document();
+		start = mrvmRuntimeStateSize("lastSearch", "start");
+		end = mrvmRuntimeStateSize("lastSearch", "end");
 	}
-
-	const int bufferId = mrvmRuntimeStateInt("lastSearch", "bufferId");
-	const std::size_t searchStart = mrvmRuntimeStateSize("lastSearch", "start");
-	const std::size_t searchEnd = mrvmRuntimeStateSize("lastSearch", "end");
-	MREditWindow *win = findEditWindowByBufferId(bufferId);
-	MRFileEditor *editor = win != nullptr ? win->getEditor() : nullptr;
-	if (mrvmRuntimeStateInt("lastSearch", "valid") == 0 || editor == nullptr) return snapshot;
-
-	const std::string text = editor->snapshotText();
-	if (searchEnd < searchStart || searchEnd > text.size()) return snapshot;
-
-	snapshot.valid = true;
-	snapshot.fileName = mrvmRuntimeStateString("lastSearch", "fileName");
-	snapshot.foundText = text.substr(searchStart, searchEnd - searchStart);
-	computeLineColumnForOffset(text, searchStart, snapshot.foundY, snapshot.foundX);
-	return snapshot;
+	if (!document || end < start || end > document->length())
+		return variable == MRVMSystemVariable::FoundStr || variable == MRVMSystemVariable::SearchFile ? mrvmMakeString("") : mrvmMakeInt(0);
+	if (variable == MRVMSystemVariable::SearchFile) return mrvmMakeString(session ? session->fileName : mrvmRuntimeStateString("lastSearch", "fileName"));
+	if (variable == MRVMSystemVariable::FoundStr) return mrvmMakeString(document->rangeText({start, end}));
+	if (variable == MRVMSystemVariable::FoundX) {
+		const std::size_t lf = findDocumentByte(*document, start, '\n', 1, true);
+		return mrvmMakeInt(static_cast<int>(lf == std::string::npos ? start + 1 : start - lf));
+	}
+	std::size_t line = 1;
+	for (std::size_t i = 0; start > 0 && i < document->pieceCount(); ++i) {
+		const auto piece = document->pieceChunk(i);
+		const std::size_t bytes = std::min(piece.length, start);
+		line += std::count(piece.data, piece.data + bytes, '\n');
+		start -= bytes;
+	}
+	return mrvmMakeInt(static_cast<int>(line));
 }
 
 Value loadCurrentFileState(const std::string &key) {
@@ -253,152 +263,87 @@ std::string snapshotEditorText(MRFileEditor *editor) {
 	return session != nullptr ? session->document.text() : std::string();
 }
 
-std::size_t backgroundSearchLimitForward(const mr::editor::TextDocument &document, std::size_t start, int numLines) {
-	if (numLines <= 0) return document.length();
-
-	std::size_t pos = document.clampOffset(start);
-	int remaining = numLines;
-	while (pos < document.length()) {
-		if (document.charAt(pos) == '\n') {
-			--remaining;
-			if (remaining == 0) return pos;
-		}
-		++pos;
+namespace {
+// Visit each possible match start once. The extra bytes at a window's
+// right edge permit matches across piece boundaries in either direction.
+std::size_t findLiteral(const mr::editor::TextDocument &document, std::size_t first, std::size_t last,
+                        const std::string &needle, bool ignoreCase, bool backward) {
+	const std::string query = ignoreCase ? mrvmUpperKey(needle) : needle;
+	const std::size_t batch = std::max<std::size_t>(64 * 1024, query.size());
+	std::size_t index = backward ? document.pieceCount() : 0;
+	std::size_t edge = backward ? document.length() : 0;
+	std::string scratch;
+	std::array<char, 256> upper;
+	const bool useTable = ignoreCase && last - first > 1024;
+	if (useTable) {
+		for (int i = 0; i < 256; ++i) upper[i] = static_cast<char>(std::toupper(i));
 	}
-	return document.length();
+	while (first <= last) {
+		const std::size_t span = std::min(batch - 1, last - first);
+		const std::size_t start = backward ? last - span : first;
+		const std::size_t bytes = span + query.size();
+		while (backward && edge > start) edge -= document.pieceChunk(--index).length;
+		auto piece = document.pieceChunk(index);
+		while (start >= edge + piece.length) {
+			edge += piece.length;
+			piece = document.pieceChunk(++index);
+		}
+		std::string_view window;
+		if (bytes <= piece.length - (start - edge)) {
+			window = std::string_view(piece.data + (start - edge), bytes);
+		} else {
+			scratch.assign(piece.data + (start - edge), piece.length - (start - edge));
+			for (std::size_t i = index + 1; scratch.size() < bytes; ++i) {
+				const auto next = document.pieceChunk(i);
+				scratch.append(next.data, std::min(bytes - scratch.size(), next.length));
+			}
+			window = scratch;
+		}
+		if (ignoreCase) {
+			if (window.data() != scratch.data()) scratch.assign(window);
+			if (useTable) {
+				for (char &ch : scratch) ch = upper[static_cast<unsigned char>(ch)];
+			} else {
+				for (char &ch : scratch) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch)));
+			}
+			window = scratch;
+		}
+		const std::size_t found = backward ? window.rfind(query) : window.find(query);
+		if (found != std::string_view::npos) return start + found;
+		if (span == last - first) break;
+		if (backward) last = start - 1;
+		else first += span + 1;
+	}
+	return std::string::npos;
 }
 
-std::size_t backgroundSearchLimitBackward(const mr::editor::TextDocument &document, std::size_t start, int numLines) {
-	if (numLines <= 0) return 0;
-
-	std::size_t pos = document.clampOffset(start);
-	int remaining = numLines;
-	while (pos > 0) {
-		--pos;
-		if (document.charAt(pos) == '\n') {
-			--remaining;
-			if (remaining == 0) return pos + 1;
-		}
-	}
-	return 0;
+bool searchDocument(MRFileEditor *editor, const std::string &needle, int numLines, bool ignoreCase, bool backward,
+                    std::size_t &matchStart, std::size_t &matchEnd) {
+	matchStart = matchEnd = 0;
+	const BackgroundEditSession *session = currentBackgroundEditSession();
+	if (needle.empty() || (!editor && !session)) return false;
+	const auto &document = editor ? editor->bufferModel().document() : session->document;
+	if (needle.size() > document.length()) return false;
+	const std::size_t cursor = document.clampOffset(editor ? editor->cursorOffset() : session->cursorOffset);
+	const std::size_t lf = numLines > 0 ? findDocumentByte(document, cursor, '\n', numLines, backward) : std::string::npos;
+	const std::size_t first = backward ? (lf == std::string::npos ? 0 : lf + 1) : cursor;
+	const std::size_t end = !backward && lf != std::string::npos ? lf : document.length();
+	if (end - first < needle.size()) return false;
+	const std::size_t last = backward ? std::min(cursor, end - needle.size()) : end - needle.size();
+	const std::size_t found = findLiteral(document, first, last, needle, ignoreCase, backward);
+	if (found == std::string::npos) return false;
+	matchStart = found;
+	matchEnd = found + needle.size();
+	return true;
 }
+} // namespace
 
 bool searchEditorForward(MRFileEditor *editor, const std::string &needle, int numLines, bool ignoreCase, std::size_t &matchStart, std::size_t &matchEnd) {
-	std::string text;
-	std::string haystack;
-	std::string query;
-	std::size_t startPos;
-	std::size_t endPos;
-	std::size_t found;
-
-	matchStart = matchEnd = 0;
-	if (needle.empty()) return false;
-	if (editor == nullptr) {
-		BackgroundEditSession *session = currentBackgroundEditSession();
-		std::size_t startPos;
-		std::size_t endPos;
-		std::size_t needleLen;
-		if (session == nullptr) return false;
-		startPos = std::min<std::size_t>(session->cursorOffset, session->document.length());
-		endPos = backgroundSearchLimitForward(session->document, startPos, numLines);
-		needleLen = needle.size();
-		if (needleLen == 0 || endPos < startPos || startPos + needleLen > endPos) return false;
-		for (std::size_t pos = startPos; pos + needleLen <= endPos; ++pos) {
-			bool ok = true;
-			for (std::size_t i = 0; i < needleLen; ++i)
-				if (normalizeSearchChar(session->document.charAt(pos + i), ignoreCase) != normalizeSearchChar(needle[i], ignoreCase)) {
-					ok = false;
-					break;
-				}
-			if (ok) {
-				matchStart = pos;
-				matchEnd = pos + needleLen;
-				return true;
-			}
-		}
-		return false;
-	}
-
-	text = snapshotEditorText(editor);
-	startPos = std::min<std::size_t>(editor->cursorOffset(), text.size());
-	endPos = searchLimitForward(text, startPos, numLines);
-	if (endPos < startPos) endPos = startPos;
-
-	haystack = text.substr(startPos, endPos - startPos);
-	query = needle;
-	if (ignoreCase) {
-		haystack = mrvmUpperKey(haystack);
-		query = mrvmUpperKey(query);
-	}
-
-	found = haystack.find(query);
-	if (found == std::string::npos) return false;
-
-	matchStart = startPos + found;
-	matchEnd = matchStart + needle.size();
-	return matchEnd <= text.size();
+	return searchDocument(editor, needle, numLines, ignoreCase, false, matchStart, matchEnd);
 }
 
 bool searchEditorBackward(MRFileEditor *editor, const std::string &needle, int numLines, bool ignoreCase, std::size_t &matchStart, std::size_t &matchEnd) {
-	std::string text;
-	std::string haystack;
-	std::string query;
-	std::size_t startPos;
-	std::size_t endPos;
-	std::size_t found;
-
-	matchStart = matchEnd = 0;
-	if (needle.empty()) return false;
-	if (editor == nullptr) {
-		BackgroundEditSession *session = currentBackgroundEditSession();
-		std::size_t startPos;
-		std::size_t endPos;
-		std::size_t needleLen;
-		std::size_t pos;
-		if (session == nullptr) return false;
-		endPos = std::min<std::size_t>(session->cursorOffset, session->document.length());
-		startPos = backgroundSearchLimitBackward(session->document, endPos, numLines);
-		needleLen = needle.size();
-		if (needleLen == 0 || session->document.length() == 0) return false;
-		pos = std::min(endPos, session->document.length() - 1);
-		while (true) {
-			if (pos >= startPos && pos + needleLen <= session->document.length()) {
-				bool ok = true;
-				for (std::size_t i = 0; i < needleLen; ++i)
-					if (normalizeSearchChar(session->document.charAt(pos + i), ignoreCase) != normalizeSearchChar(needle[i], ignoreCase)) {
-						ok = false;
-						break;
-					}
-				if (ok) {
-					matchStart = pos;
-					matchEnd = pos + needleLen;
-					return true;
-				}
-			}
-			if (pos == 0 || pos == startPos) break;
-			--pos;
-		}
-		return false;
-	}
-
-	text = snapshotEditorText(editor);
-	endPos = std::min<std::size_t>(editor->cursorOffset(), text.size());
-	startPos = searchLimitBackward(text, endPos, numLines);
-	if (endPos < startPos) endPos = startPos;
-
-	haystack = text.substr(startPos, endPos - startPos + std::min<std::size_t>(needle.size(), text.size() - endPos));
-	query = needle;
-	if (ignoreCase) {
-		haystack = mrvmUpperKey(haystack);
-		query = mrvmUpperKey(query);
-	}
-
-	found = haystack.rfind(query, endPos - startPos);
-	if (found == std::string::npos) return false;
-
-	matchStart = startPos + found;
-	matchEnd = matchStart + needle.size();
-	return matchEnd <= text.size();
+	return searchDocument(editor, needle, numLines, ignoreCase, true, matchStart, matchEnd);
 }
 
 bool replaceLastSearch(MRFileEditor *editor, const std::string &replacement) {

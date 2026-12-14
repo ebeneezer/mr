@@ -368,49 +368,22 @@ bool moveEditorPageDown(MRFileEditor *editor) {
 	return setEditorCursor(editor, editor->lineMoveOffset(editor->cursorOffset(), pageLines));
 }
 
-bool moveEditorNextPageBreak(MRFileEditor *editor) {
-	std::string text;
-	std::string::size_type pos;
-	char pageBreak = configuredPageBreakCharacter();
+static bool moveToPageBreak(MRFileEditor *editor, bool backward) {
 	BackgroundEditSession *session = currentBackgroundEditSession();
-	if (editor == nullptr) {
-		if (session == nullptr) return false;
-		pos = static_cast<std::string::size_type>(session->cursorOffset);
-		while (pos < session->document.length() && session->document.charAt(pos) != pageBreak)
-			++pos;
-		if (pos >= session->document.length()) return false;
-		return setEditorCursor(nullptr, static_cast<uint>(session->document.nextLine(pos)));
-	}
-	text = snapshotEditorText(editor);
-	pos = text.find(pageBreak, std::min<std::size_t>(editor->cursorOffset(), text.size()));
+	if (!editor && !session) return false;
+	const auto &document = editor ? editor->bufferModel().document() : session->document;
+	const std::size_t cursor = editor ? editor->cursorOffset() : session->cursorOffset;
+	const std::size_t pos = findDocumentByte(document, cursor, configuredPageBreakCharacter(), 1, backward);
 	if (pos == std::string::npos) return false;
-	return setEditorCursor(editor, editor->nextLineOffset(static_cast<uint>(pos)));
+	return setEditorCursor(editor, editor ? editor->nextLineOffset(static_cast<uint>(pos)) : static_cast<uint>(document.nextLine(pos)));
+}
+
+bool moveEditorNextPageBreak(MRFileEditor *editor) {
+	return moveToPageBreak(editor, false);
 }
 
 bool moveEditorLastPageBreak(MRFileEditor *editor) {
-	std::string text;
-	std::string::size_type pos;
-	std::size_t start;
-	char pageBreak = configuredPageBreakCharacter();
-	BackgroundEditSession *session = currentBackgroundEditSession();
-	if (editor == nullptr) {
-		if (session == nullptr) return false;
-		start = std::min<std::size_t>(session->cursorOffset, session->document.length());
-		if (start == 0) return false;
-		pos = start - 1;
-		for (;;) {
-			if (session->document.charAt(pos) == pageBreak) return setEditorCursor(nullptr, static_cast<uint>(session->document.nextLine(pos)));
-			if (pos == 0) break;
-			--pos;
-		}
-		return false;
-	}
-	text = snapshotEditorText(editor);
-	start = std::min<std::size_t>(editor->cursorOffset(), text.size());
-	if (start == 0) return false;
-	pos = text.rfind(pageBreak, start - 1);
-	if (pos == std::string::npos) return false;
-	return setEditorCursor(editor, editor->nextLineOffset(static_cast<uint>(pos)));
+	return moveToPageBreak(editor, true);
 }
 
 bool replaceEditorBuffer(MRFileEditor *editor, const std::string &text, std::size_t cursorPos) {

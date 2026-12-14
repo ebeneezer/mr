@@ -448,7 +448,9 @@ class MRFileEditor : public TScroller {
 
 		bool replaceWholeBuffer(const std::string &text, std::size_t cursorPos);
 
-		MRTextBufferModel::CommitResult applyStagedTransaction(const MRTextBufferModel::StagedTransaction &transaction, std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState = true);
+		enum class ChangeScope { EditedRange, WholeDocument };
+
+		MRTextBufferModel::CommitResult applyStagedTransaction(const MRTextBufferModel::StagedTransaction &transaction, std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState = true, ChangeScope scope = ChangeScope::EditedRange);
 
 		bool newLineWithIndent(const std::string &fill);
 

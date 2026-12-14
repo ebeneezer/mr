@@ -394,28 +394,8 @@ Value MRVMSystemVariables::load(const std::string &name, bool &handled) {
 		case MRVMSystemVariable::FoundStr:
 		case MRVMSystemVariable::SearchFile:
 		case MRVMSystemVariable::FoundX:
-		case MRVMSystemVariable::FoundY: {
-			const SearchMatchSnapshot snapshot = currentSearchMatchSnapshot();
-			if (!snapshot.valid) {
-				switch (variable) {
-					case MRVMSystemVariable::FoundStr:
-					case MRVMSystemVariable::SearchFile:
-						return mrvmMakeString("");
-					default:
-						return mrvmMakeInt(0);
-				}
-			}
-			switch (variable) {
-				case MRVMSystemVariable::FoundStr:
-					return mrvmMakeString(snapshot.foundText);
-				case MRVMSystemVariable::SearchFile:
-					return mrvmMakeString(snapshot.fileName);
-				case MRVMSystemVariable::FoundX:
-					return mrvmMakeInt(snapshot.foundX);
-				default:
-					return mrvmMakeInt(snapshot.foundY);
-			}
-		}
+		case MRVMSystemVariable::FoundY:
+			return currentSearchMatchValue(variable);
 		case MRVMSystemVariable::GetLine:
 			return mrvmMakeString(currentEditorLineText(currentEditor()));
 		case MRVMSystemVariable::FormatLine:

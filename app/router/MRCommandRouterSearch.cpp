@@ -545,7 +545,6 @@ bool performSearch(MREditWindow *win, const std::string &pattern, std::size_t st
 	pcre2_code *code = nullptr;
 	std::string regexError;
 	std::string patternExpression;
-	std::string text;
 	std::size_t selectionStart = 0;
 	std::size_t selectionEnd = 0;
 	std::size_t rangeStart = 0;
@@ -565,7 +564,8 @@ bool performSearch(MREditWindow *win, const std::string &pattern, std::size_t st
 		postSearchError("Invalid search pattern: " + regexError);
 		return false;
 	}
-	text = editor->snapshotText();
+	// PCRE reads the entire subject synchronously. Only offsets escape this scan.
+	const std::string &text = editor->bufferModel().text();
 	rangeStart = 0;
 	rangeEnd = text.size();
 	if (options.restrictToMarkedBlock) {
@@ -675,7 +675,7 @@ bool handleSearchFindText() {
 				std::size_t currentStart = editor->selectionStartOffset();
 				std::size_t currentEnd = editor->selectionEndOffset();
 				std::size_t nextStartOffset = 0;
-				SearchPreviewParts preview = previewForMatch(editor->snapshotText(), currentStart, currentEnd);
+				SearchPreviewParts preview = previewForMatch(editor->bufferModel().text(), currentStart, currentEnd);
 				PromptSearchDecision decision = promptSearchDecisionDialog(preview);
 
 				if (decision == PromptSearchDecision::Cancel) {
@@ -813,7 +813,7 @@ bool handleSearchReplace() {
 					editor->setSelectionOffsets(promptStart, promptEnd);
 					editor->revealCursor(True);
 					syncVmLastSearch(win, true, promptStart, promptEnd, promptStart);
-					promptPreview = previewForMatch(editor->snapshotText(), promptStart, promptEnd);
+					promptPreview = previewForMatch(editor->bufferModel().text(), promptStart, promptEnd);
 					PromptReplaceDecision decision = promptReplaceDecisionDialog("SEARCH AND REPLACE", promptPreview, replacement);
 					if (decision == PromptReplaceDecision::Cancel) {
 						cancelledByUser = true;
