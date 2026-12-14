@@ -345,15 +345,15 @@ std::string visualColumnsFromLine(std::string_view line, int col1, int col2, Col
 
 // Exporters still consume one byte per cell. Editor transfers own whole
 // glyphs and need row offsets only when bytes and columns differ.
-bool captureColumnRows(const std::string &text, const std::vector<std::size_t> &starts, const MRFEBlockGeometry &block,
+bool captureColumnRows(const mr::editor::ReadSnapshot &snapshot, const MRFEBlockGeometry &block,
                        MRFEArenaAllocator &arena, std::vector<std::size_t> *rowEnds = nullptr) {
 	const auto format = rowEnds ? ColumnFormat::DisplayCells : ColumnFormat::FixedBytes;
 	const std::size_t width = static_cast<std::size_t>(block.col2 - block.col1);
-	for (std::size_t line = block.line1; line <= block.line2 && line < starts.size(); ++line) {
-		const std::size_t start = starts[line];
-		const std::size_t end = lineContentEndForIndex(text, starts, line);
-		const std::string_view content(text.data() + start, end - start);
-		const std::string row = visualColumnsFromLine(content, block.col1, block.col2, format);
+	const std::size_t lineCount = snapshot.lineCount();
+	if (block.line1 >= lineCount) return true;
+	mr::editor::SnapshotLineReader reader(snapshot, block.line1);
+	for (std::size_t line = block.line1; line <= block.line2 && line < lineCount; ++line) {
+		const std::string row = visualColumnsFromLine(reader.next(), block.col1, block.col2, format);
 		if (!arena.append(row)) return false;
 		if (rowEnds && (row.size() != width || !rowEnds->empty())) {
 			while (rowEnds->size() < line - block.line1) rowEnds->push_back((rowEnds->size() + 1) * width);
@@ -1194,7 +1194,7 @@ bool MRFEBlockOps::executeCursorMove(MRFileEditor &editor, std::string *errorTex
 		break;
 	}
 	if (sourceGeometry.mode == MRFEBlockMode::Column) {
-		if (!captureColumnRows(text, starts, sourceGeometry, transferArena, &columnRowEnds)) return false;
+		if (!captureColumnRows(editor.readSnapshot(), sourceGeometry, transferArena, &columnRowEnds)) return false;
 	} else if (!captureTransferPayload(editor, transferArena, errorText)) return false;
 	payloadStorage = transferArena.release();
 	const std::string_view payload = payloadView(payloadStorage);
@@ -1799,8 +1799,6 @@ bool MRFEBlockOps::setCommittedBlock(MRFileEditor &editor, MRFEBlockMode mode, s
 }
 
 bool MRFEBlockOps::captureTransferPayload(MRFileEditor &editor, MRFEArenaAllocator &arena, std::string *errorText) {
-	std::string text;
-
 	if (errorText != nullptr) errorText->clear();
 	arena.clear();
 	if (!hasVisibleBlock()) {
@@ -1808,21 +1806,22 @@ bool MRFEBlockOps::captureTransferPayload(MRFileEditor &editor, MRFEArenaAllocat
 		return false;
 	}
 	normalize(editor);
-	text = editor.snapshotText();
-	if (mGeometry.rangeStart > text.size() || mGeometry.rangeEnd > text.size() || mGeometry.rangeStart > mGeometry.rangeEnd) {
+	const auto &document = editor.bufferModel().document();
+	const MRTextBufferModel::Range range(mGeometry.rangeStart, mGeometry.rangeEnd);
+	if (range.start > range.end || range.end > document.length()) {
 		if (errorText != nullptr) *errorText = "Block range is outside the editor buffer.";
 		return false;
 	}
 	switch (mGeometry.mode) {
 	case MRFEBlockMode::Stream:
-		if (!arena.assign(std::string_view(text.data() + mGeometry.rangeStart, mGeometry.rangeEnd - mGeometry.rangeStart))) return false;
-		return true;
 	case MRFEBlockMode::Line:
-		if (!arena.assign(std::string_view(text.data() + mGeometry.rangeStart, mGeometry.rangeEnd - mGeometry.rangeStart))) return false;
-		return true;
-	case MRFEBlockMode::Column: {
-		return captureColumnRows(text, lineStartsForText(text), mGeometry, arena);
-	}
+		if (document.pieceCount() == 1) {
+			const mr::editor::PieceChunkView chunk = document.pieceChunk(0);
+			return arena.assign(std::string_view(chunk.data + range.start, range.length()));
+		}
+		return arena.assign(document.rangeText(range));
+	case MRFEBlockMode::Column:
+		return captureColumnRows(editor.readSnapshot(), mGeometry, arena);
 	case MRFEBlockMode::None:
 		if (errorText != nullptr) *errorText = "No block mode selected.";
 		return false;
@@ -1835,9 +1834,8 @@ bool MRFEBlockOps::prepareTransferMessage(MRFileEditor &editor, int sourceWindow
 	message = TransferMessage();
 	if (mGeometry.mode == MRFEBlockMode::Column && hasVisibleBlock()) {
 		normalize(editor);
-		const std::string text = editor.snapshotText();
 		arena.clear();
-		if (!captureColumnRows(text, lineStartsForText(text), mGeometry, arena, &message.columnRowEnds)) return false;
+		if (!captureColumnRows(editor.readSnapshot(), mGeometry, arena, &message.columnRowEnds)) return false;
 	} else if (!captureTransferPayload(editor, arena, errorText)) return false;
 	message.sourceWindowId = sourceWindowId;
 	message.targetWindowId = targetWindowId;

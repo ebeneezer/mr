@@ -14,7 +14,7 @@ void MRFileEditor::copySelection() {
 	} else {
 		if (!mBufferModel.hasSelection()) return;
 		const MRTextBufferModel::Range range = mBufferModel.selection().range();
-		text = mBufferModel.text().substr(range.start, range.length());
+		text = mBufferModel.document().rangeText(range);
 	}
 	TClipboard::setText(TStringView(text.data(), text.size()));
 }
@@ -61,7 +61,7 @@ void MRFileEditor::replaceSelectionText(const std::string &text) {
 void MRFileEditor::convertSelectionToUpperCase() {
 	if (mReadOnly || !mBufferModel.hasSelection()) return;
 	MRTextBufferModel::Range range = mBufferModel.selection().range();
-	std::string text = mBufferModel.text().substr(range.start, range.length());
+	std::string text = mBufferModel.document().rangeText(range);
 	for (char &c : text)
 		c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
 	replaceSelectionText(text);
@@ -71,7 +71,7 @@ void MRFileEditor::convertSelectionToUpperCase() {
 void MRFileEditor::convertSelectionToLowerCase() {
 	if (mReadOnly || !mBufferModel.hasSelection()) return;
 	MRTextBufferModel::Range range = mBufferModel.selection().range();
-	std::string text = mBufferModel.text().substr(range.start, range.length());
+	std::string text = mBufferModel.document().rangeText(range);
 	for (char &c : text)
 		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
 	replaceSelectionText(text);

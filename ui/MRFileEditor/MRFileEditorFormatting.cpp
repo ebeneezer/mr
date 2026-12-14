@@ -156,13 +156,9 @@ bool MRFileEditor::prettifyBlockOrFile() {
 	int nextSmartColumn = 1;
 	std::vector<std::size_t> formattedLineStarts;
 	std::vector<int> formattedColumns;
-	std::string originalText;
+	const std::string originalText = mBufferModel.document().rangeText({firstLineStart, editEnd});
 	std::string formattedText;
-
-	originalText.reserve(editEnd - firstLineStart);
 	formattedText.reserve(editEnd - firstLineStart);
-	for (std::size_t pos = firstLineStart; pos < editEnd; ++pos)
-		originalText.push_back(charAtOffset(pos));
 
 	for (std::size_t lineStart = cFamily ? 0 : firstLineStart; lineStart < editEnd;) {
 		const std::size_t nextLineStart = nextLineOffset(lineStart);

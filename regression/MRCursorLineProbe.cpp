@@ -14,7 +14,12 @@ int main() {
 	edited.insert(4, "\n");
 	const ReadSnapshot saved = edited.readSnapshot();
 	SnapshotLineReader reader(saved, 0);
+	const std::string copied = edited.rangeText({5, 1});
 	edited.erase(Range(0, edited.length()));
+	if (copied != "\xc3\xa9\r\n" || !edited.rangeText({0, 5}).empty()) {
+		std::cerr << "Copied selection lost bytes across pieces or changed after deletion\n";
+		return 1;
+	}
 	if (reader.next() != "a\xc3\xa9" || reader.offset() != 5 ||
 	    !reader.next().empty() || reader.offset() != 6 ||
 	    reader.next() != "b" || reader.offset() != 8 ||
@@ -34,7 +39,8 @@ int main() {
 	shift.replace({5, 8}, "");
 	shift.replace({0, 2}, "    ");
 	if (!block.tryApply(shift).applied() || !block.tryApply(shift).conflicted() ||
-	    block.text() != "    a\r\nb\n\tc" || block.lineStartByIndex(1) != 7 || block.lineStartByIndex(2) != 9 ||
+	    block.text() != "    a\r\nb\n\tc" || block.rangeText({7, 99}) != "b\n\tc" ||
+	    block.lineStartByIndex(1) != 7 || block.lineStartByIndex(2) != 9 ||
 	    before.text() != "  a\r\n   b\n    c" || before.lineStartByIndex(2) != 10) {
 		std::cerr << "Staged block edits changed the wrong version or line positions\n";
 		return 1;

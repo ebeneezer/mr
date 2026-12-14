@@ -540,6 +540,7 @@ class TextDocument {
 	TextDocument &operator=(TextDocument &&source) noexcept = default;
 
 	[[nodiscard]] const std::string &text() const noexcept;
+	[[nodiscard]] std::string rangeText(Range range) const;
 	[[nodiscard]] Offset length() const noexcept;
 	[[nodiscard]] bool empty() const noexcept;
 	[[nodiscard]] char charAt(Offset pos) const noexcept;

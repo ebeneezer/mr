@@ -299,6 +299,13 @@ const std::string &TextDocument::text() const noexcept {
 	return mMaterializedText;
 }
 
+std::string TextDocument::rangeText(Range range) const {
+	range = range.clamped(mLength);
+	if (range.empty()) return {};
+	if (!mCacheDirty) return mMaterializedText.substr(range.start, range.length());
+	return lineindex::piecewiseRangeText(*this, range.start, range.end);
+}
+
 Offset TextDocument::length() const noexcept {
 	return mLength;
 }
