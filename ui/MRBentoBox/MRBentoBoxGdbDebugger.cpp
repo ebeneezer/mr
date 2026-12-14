@@ -143,33 +143,29 @@ int readGdbInt(int bufferId, const char *key) {
 	return value.type == TYPE_INT ? value.i : 0;
 }
 
-std::size_t lineStartForNumber(const std::string &text, int line) {
-	if (line <= 1) return 0;
-	std::size_t offset = 0;
-	for (int current = 1; current < line && offset < text.size(); ++current) {
-		const std::size_t newline = text.find('\n', offset);
-		if (newline == std::string::npos) return text.size();
-		offset = newline + 1;
-	}
-	return offset;
-}
-
-std::size_t lineEndForStart(const std::string &text, std::size_t start) {
-	const std::size_t newline = text.find('\n', start);
-	return newline == std::string::npos ? text.size() : newline;
-}
-
-void projectGdbBreakpointLines(MRFileEditor *editor, const std::vector<int> &breakpointLines, const std::vector<int> &assertedLines) {
+void projectGdbBreakpointLines(MRFileEditor *editor, std::vector<int> breakpointLines, const std::vector<int> &assertedLines) {
 	if (editor == nullptr) return;
-	const std::string source = editor->snapshotText();
 	std::vector<std::pair<std::size_t, std::size_t>> ranges;
 	std::vector<std::size_t> assertedLineIndexes;
 
-	for (const int line : breakpointLines) {
-		const std::size_t start = lineStartForNumber(source, line);
-
-		if (start >= source.size() && !source.empty()) continue;
-		ranges.push_back(std::make_pair(start, lineEndForStart(source, start)));
+	// GDB line numbers advance at LF only. The editor normalizes and
+	// deduplicates the resulting markers regardless of breakpoint order.
+	std::sort(breakpointLines.begin(), breakpointLines.end());
+	ranges.reserve(breakpointLines.size());
+	if (!breakpointLines.empty()) {
+		const std::string &source = editor->bufferModel().text();
+		std::size_t start = 0;
+		int current = 1;
+		for (const int line : breakpointLines) {
+			while (current < line && start < source.size()) {
+				const std::size_t newline = source.find('\n', start);
+				start = newline == std::string::npos ? source.size() : newline + 1;
+				++current;
+			}
+			if (start >= source.size() && !source.empty()) break;
+			const std::size_t end = source.find('\n', start);
+			ranges.emplace_back(start, std::min(end, source.size()));
+		}
 	}
 	for (const int line : assertedLines)
 		if (line > 0) assertedLineIndexes.push_back(static_cast<std::size_t>(line - 1));

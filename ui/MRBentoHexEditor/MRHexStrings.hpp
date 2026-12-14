@@ -1,7 +1,7 @@
 #ifndef MRHEXSTRINGS_HPP
 #define MRHEXSTRINGS_HPP
 
-#include "../MRTextBufferModel.hpp"
+#include "MRHexUtf8.hpp"
 
 #include <cstddef>
 
@@ -19,6 +19,7 @@ struct MRHexStringCell {
 	char text[5];
 };
 
+[[nodiscard]] MRHexStringCell mrHexStringCellAt(MRHexByteReader &snapshot, std::size_t offset, bool classifyTerminator) noexcept;
 [[nodiscard]] MRHexStringCell mrHexStringCellAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool classifyTerminator = true) noexcept;
 
 #endif

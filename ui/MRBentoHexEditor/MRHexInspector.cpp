@@ -8,10 +8,11 @@
 #include <iomanip>
 #include <limits>
 #include <sstream>
+#include <utility>
 
 namespace {
 
-using InspectorLineFormatter = std::string (*)(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian);
+using InspectorLineFormatter = std::string (*)(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian);
 
 enum InspectorLineValueKind {
 	ilvFormatted = 0,
@@ -26,7 +27,7 @@ struct InspectorLineDescriptor {
 	std::size_t byteCount;
 };
 
-bool readUnsigned(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, std::size_t byteCount, bool littleEndian, std::uint64_t &value) {
+bool readUnsigned(MRHexByteReader &snapshot, std::size_t offset, std::size_t byteCount, bool littleEndian, std::uint64_t &value) {
 	if (byteCount == 0 || byteCount > sizeof(value) || offset > snapshot.length() || byteCount > snapshot.length() - offset) return false;
 	value = 0;
 	for (std::size_t index = 0; index < byteCount; ++index) {
@@ -46,19 +47,19 @@ std::int64_t signedValue(std::uint64_t value, std::size_t byteCount) noexcept {
 	return static_cast<std::int64_t>(value);
 }
 
-std::string unsignedText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, std::size_t byteCount, bool littleEndian) {
+std::string unsignedText(MRHexByteReader &snapshot, std::size_t offset, std::size_t byteCount, bool littleEndian) {
 	std::uint64_t value = 0;
 
 	return readUnsigned(snapshot, offset, byteCount, littleEndian, value) ? std::to_string(value) : "End of File";
 }
 
-std::string signedText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, std::size_t byteCount, bool littleEndian) {
+std::string signedText(MRHexByteReader &snapshot, std::size_t offset, std::size_t byteCount, bool littleEndian) {
 	std::uint64_t value = 0;
 
 	return readUnsigned(snapshot, offset, byteCount, littleEndian, value) ? std::to_string(signedValue(value, byteCount)) : "End of File";
 }
 
-std::string binaryText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string binaryText(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	if (offset >= snapshot.length()) return "End of File";
 	const unsigned char value = static_cast<unsigned char>(snapshot.charAt(offset));
 	char text[9] = {0};
@@ -67,7 +68,7 @@ std::string binaryText(const MRTextBufferModel::ReadSnapshot &snapshot, std::siz
 	return text;
 }
 
-std::string octalText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string octalText(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	if (offset >= snapshot.length()) return "End of File";
 	char text[8] = {0};
 
@@ -103,13 +104,13 @@ std::string doubleText(double value) {
 	return out.str();
 }
 
-std::string float16Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian) {
+std::string float16Text(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian) {
 	std::uint64_t bits = 0;
 
 	return readUnsigned(snapshot, offset, 2, littleEndian, bits) ? floatText(halfToFloat(static_cast<std::uint16_t>(bits))) : "End of File";
 }
 
-std::string bfloat16Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian) {
+std::string bfloat16Text(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian) {
 	std::uint64_t bits = 0;
 	std::uint32_t floatBits = 0;
 	float value = 0.0F;
@@ -120,7 +121,7 @@ std::string bfloat16Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::s
 	return floatText(value);
 }
 
-std::string float32Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian) {
+std::string float32Text(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian) {
 	std::uint64_t bits = 0;
 	std::uint32_t floatBits = 0;
 	float value = 0.0F;
@@ -131,7 +132,7 @@ std::string float32Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::si
 	return floatText(value);
 }
 
-std::string float64Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian) {
+std::string float64Text(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian) {
 	std::uint64_t bits = 0;
 	double value = 0.0;
 
@@ -140,7 +141,7 @@ std::string float64Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::si
 	return doubleText(value);
 }
 
-std::string uleb128Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string uleb128Text(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	std::uint64_t value = 0;
 
 	for (std::size_t index = 0; index < 10; ++index) {
@@ -154,7 +155,7 @@ std::string uleb128Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::si
 	return "Invalid";
 }
 
-std::string sleb128Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string sleb128Text(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	std::uint64_t value = 0;
 	unsigned shift = 0;
 
@@ -173,7 +174,7 @@ std::string sleb128Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::si
 	return "Invalid";
 }
 
-std::string guidText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian) {
+std::string guidText(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian) {
 	std::uint64_t first = 0;
 	std::uint64_t second = 0;
 	std::uint64_t third = 0;
@@ -188,14 +189,14 @@ std::string guidText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_
 	return text;
 }
 
-std::string asciiText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string asciiText(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	if (offset >= snapshot.length()) return "End of File";
 	const unsigned char value = static_cast<unsigned char>(snapshot.charAt(offset));
 
 	return value >= 0x20 && value <= 0x7E ? std::string(1, static_cast<char>(value)) : "<control>";
 }
 
-std::string utf8Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string utf8Text(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	if (offset >= snapshot.length()) return "End of File";
 	const unsigned char first = static_cast<unsigned char>(snapshot.charAt(offset));
 	std::size_t width = 0;
@@ -208,7 +209,7 @@ std::string utf8Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_
 	return value;
 }
 
-std::string utf16Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian) {
+std::string utf16Text(MRHexByteReader &snapshot, std::size_t offset, bool littleEndian) {
 	std::uint64_t codeUnit = 0;
 
 	if (!readUnsigned(snapshot, offset, 2, littleEndian, codeUnit)) return "End of File";
@@ -227,7 +228,7 @@ std::string utf16Text(const MRTextBufferModel::ReadSnapshot &snapshot, std::size
 	return value;
 }
 
-std::string legacyEncodingText(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool) {
+std::string legacyEncodingText(MRHexByteReader &snapshot, std::size_t offset, bool) {
 	if (offset >= snapshot.length()) return "End of File";
 	const unsigned char value = static_cast<unsigned char>(snapshot.charAt(offset));
 
@@ -265,6 +266,7 @@ constexpr InspectorLineDescriptor kInspectorLineDescriptors[] = {
 } // namespace
 
 void mrBuildHexInspectorLines(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool littleEndian, std::vector<MRHexInspectorLine> &lines) {
+	MRHexByteReader reader(snapshot);
 	lines.clear();
 	lines.reserve(sizeof(kInspectorLineDescriptors) / sizeof(kInspectorLineDescriptors[0]) + 1);
 	for (const InspectorLineDescriptor &descriptor : kInspectorLineDescriptors) {
@@ -272,16 +274,16 @@ void mrBuildHexInspectorLines(const MRTextBufferModel::ReadSnapshot &snapshot, s
 
 		switch (descriptor.valueKind) {
 			case ilvFormatted:
-				value = descriptor.formatter(snapshot, offset, littleEndian);
+				value = descriptor.formatter(reader, offset, littleEndian);
 				break;
 			case ilvUnsigned:
-				value = unsignedText(snapshot, offset, descriptor.byteCount, littleEndian);
+				value = unsignedText(reader, offset, descriptor.byteCount, littleEndian);
 				break;
 			case ilvSigned:
-				value = signedText(snapshot, offset, descriptor.byteCount, littleEndian);
+				value = signedText(reader, offset, descriptor.byteCount, littleEndian);
 				break;
 		}
-		lines.push_back({descriptor.label, value});
+		lines.push_back({descriptor.label, std::move(value)});
 	}
 	lines.push_back({littleEndian ? "[x] Little endian" : "[ ] Little endian", std::string()});
 }

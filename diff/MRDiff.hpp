@@ -30,7 +30,7 @@ struct MRDiffHunk {
 };
 
 bool mrComputeMyersDiff(const std::vector<std::string> &leftLines, const std::vector<std::string> &rightLines, std::vector<MRDiffHunk> &hunks, std::string *errorText = nullptr, const std::atomic_bool *cancelFlag = nullptr);
-void mrSplitTextLinesForDiff(std::string_view text, std::vector<std::string> &lines);
+void mrAppendTextLinesForDiff(std::string_view text, std::vector<std::string> &lines, bool finalPiece);
 
 } // namespace diff
 } // namespace mr

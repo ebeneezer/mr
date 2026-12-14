@@ -23,11 +23,13 @@
 MRVMRuntimeKv &mrvmRuntimeKv() noexcept;
 std::recursive_mutex &mrvmExecutionMutex() noexcept;
 
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <unordered_map>
 
@@ -137,16 +139,21 @@ static const MacroDebuggerValueTypeDescriptor kMacroDebuggerValueTypes[] = {
 	{"hash[]", TYPE_HASH_ARRAY},
 };
 
-bool sameMacroDebuggerValuePath(const MRMacroDebugVariableSnapshot &left, const MRMacroDebugVariableSnapshot &right) noexcept {
-	if (left.scope != right.scope || left.name != right.name || left.path.size() != right.path.size()) return false;
-	for (std::size_t index = 0; index < left.path.size(); ++index) {
-		if (left.path[index].kind != right.path[index].kind) return false;
-		if (left.path[index].kind == mrdValueHashKey) {
-			if (left.path[index].key != right.path[index].key) return false;
-		} else if (left.path[index].index != right.path[index].index)
-			return false;
+bool macroDebuggerPathLess(const MRMacroDebugVariableSnapshot *left, const MRMacroDebugVariableSnapshot *right) noexcept {
+	if (left->scope != right->scope) return left->scope < right->scope;
+	if (left->type != right->type) return left->type < right->type;
+	if (left->name != right->name) return left->name < right->name;
+	if (left->path.size() != right->path.size()) return left->path.size() < right->path.size();
+	for (std::size_t i = 0; i < left->path.size(); ++i) {
+		const MRMacroDebugValuePathComponent &a = left->path[i];
+		const MRMacroDebugValuePathComponent &b = right->path[i];
+		if (a.kind != b.kind) return a.kind < b.kind;
+		if (a.kind == mrdValueHashKey) {
+			if (a.key != b.key) return a.key < b.key;
+		} else if (a.index != b.index)
+			return a.index < b.index;
 	}
-	return true;
+	return false;
 }
 
 bool parseMacroDebuggerMutation(const MRMacroDebugVariableSnapshot &variable, const std::string &text, MRMacroDebugValueMutation &mutation, std::string &errorMessage) {
@@ -247,7 +254,12 @@ std::string macroDebuggerWatchesText(const std::vector<MRMacroDebugWatchSnapshot
 
 void MRBentoBox::refreshMacroDebuggerVariables(const std::vector<MRMacroDebugVariableSnapshot> &variables) {
 	MREditWindow *variablesWindow = variablesPane();
-	const std::vector<MRMacroDebugVariableSnapshot> previousVariables = macroDebuggerVariables;
+	const std::vector<MRMacroDebugVariableSnapshot> previousVariables = std::move(macroDebuggerVariables);
+	// Only the index is sorted. Keep the first previous value for duplicate paths.
+	std::vector<const MRMacroDebugVariableSnapshot *> paths;
+	paths.reserve(previousVariables.size());
+	for (const MRMacroDebugVariableSnapshot &previous : previousVariables) paths.push_back(&previous);
+	std::stable_sort(paths.begin(), paths.end(), macroDebuggerPathLess);
 	const std::vector<MRMacroDebugVariableSnapshot> &projectedVariables = &variables == &macroDebuggerVariables ? previousVariables : variables;
 	std::vector<std::pair<std::size_t, std::size_t>> changedRanges;
 	std::string text("Variables\n");
@@ -274,14 +286,10 @@ void MRBentoBox::refreshMacroDebuggerVariables(const std::vector<MRMacroDebugVar
 			text += group.title;
 			text += "\n";
 			for (const MRMacroDebugVariableSnapshot &variable : projectedVariables) {
-				bool valueChanged = false;
-
 				if (variable.scope != group.scope) continue;
-				for (const MRMacroDebugVariableSnapshot &previous : previousVariables)
-					if (previous.type == variable.type && sameMacroDebuggerValuePath(previous, variable)) {
-						valueChanged = previous.valueText != variable.valueText;
-						break;
-					}
+				const auto found = std::lower_bound(paths.begin(), paths.end(), &variable, macroDebuggerPathLess);
+				const bool valueChanged = found != paths.end() && !macroDebuggerPathLess(&variable, *found) &&
+				                          (*found)->valueText != variable.valueText;
 				const std::size_t rowStart = text.size();
 				text += "  ";
 				for (int depth = 0; depth < variable.depth; ++depth)
@@ -322,7 +330,7 @@ bool MRBentoBox::showMacroDebuggerValueInputAtCursor() {
 		const MRMacroDebugVariableSnapshot &variable = macroDebuggerVariables[index];
 
 		if (cursor < row.first || cursor >= row.second) continue;
-		const std::string text = variablesEditor->snapshotText();
+		const std::string &text = variablesEditor->bufferModel().text();
 		const std::size_t valueStart = text.find("= ", row.first);
 
 		if (valueStart == std::string::npos || valueStart + 2 > row.second) return false;
@@ -387,12 +395,13 @@ std::vector<MRBentoBox::GdbDebuggerVariableRow> MRBentoBox::readGdbDebuggerRows(
 		row.end = std::strtoull(store.read(item.hashHandle, "end").s.c_str(), nullptr, 10);
 		row.valueStart = std::strtoull(store.read(item.hashHandle, "valueStart").s.c_str(), nullptr, 10);
 		row.arrayOwner = std::strtoull(store.read(item.hashHandle, "arrayOwner").s.c_str(), nullptr, 10);
-		row.byteArray = store.contains(item.hashHandle, "byteArray") && store.read(item.hashHandle, "byteArray").i != 0;
+		VirtualMachine::Value optional;
+		row.byteArray = store.tryRead(item.hashHandle, "byteArray", optional) && optional.i != 0;
 		row.label = store.read(item.hashHandle, "label").s;
 		row.expression = store.read(item.hashHandle, "expression").s;
 		row.objectName = store.read(item.hashHandle, "objectName").s;
 		row.value = store.read(item.hashHandle, "value").s;
-		if (store.contains(item.hashHandle, "formats")) row.formats = store.read(item.hashHandle, "formats").s;
+		if (store.tryRead(item.hashHandle, "formats", optional)) row.formats = std::move(optional.s);
 		row.changed = store.read(item.hashHandle, "changed").i != 0;
 		rows.push_back(std::move(row));
 	}
@@ -430,7 +439,8 @@ void MRBentoBox::refreshGdbDebuggerValues(const MRGdbEvent &event) {
 	const bool watches = event.kind == MRGdbEventKind::Watches;
 	std::vector<GdbDebuggerVariableRow> rows;
 	const std::vector<GdbDebuggerVariableRow> previous = readGdbDebuggerRows(watches);
-	std::unordered_map<std::string, std::size_t> previousPaths;
+	std::unordered_map<std::string_view, std::size_t> previousPaths;
+	previousPaths.reserve(previous.size());
 	for (std::size_t i = 0; i < previous.size(); ++i) previousPaths.emplace(previous[i].expression, i);
 	std::vector<std::size_t> parents;
 	std::vector<bool> parentArrays;
@@ -573,7 +583,7 @@ void MRBentoBox::layoutGdbDebuggerValues(bool watches, bool valuesChanged) {
 		i = end;
 	}
 	if (rows.empty()) text = watches ? "(no watches)\n" : "(no variables in current frame)\n";
-	if (editor->snapshotText() != text) {
+	if (editor->bufferModel().text() != text) {
 		window->lock();
 		static_cast<void>(window->replaceTextBuffer(text.c_str(), watches ? "Watches" : "Variables"));
 		if (!rows.empty()) {

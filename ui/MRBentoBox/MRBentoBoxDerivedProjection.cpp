@@ -10,6 +10,7 @@
 #include <cstring>
 #include <filesystem>
 #include <sstream>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -57,7 +58,7 @@ bool compilerDiagnosticPathMatches(const std::string &candidatePath, const std::
 	return pathBaseName(candidate) == pathBaseName(source);
 }
 
-bool parseUnsignedField(const std::string &text, std::size_t start, std::size_t end, std::size_t &value) {
+bool parseUnsignedField(std::string_view text, std::size_t start, std::size_t end, std::size_t &value) {
 	std::size_t parsed = 0;
 
 	if (start >= end || std::isdigit(static_cast<unsigned char>(text[start])) == 0) return false;
@@ -69,7 +70,7 @@ bool parseUnsignedField(const std::string &text, std::size_t start, std::size_t 
 	return parsed != 0 && start + parsed == end;
 }
 
-bool parseCompilerDiagnosticLine(const std::string &line, const std::string &sourcePath, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
+bool parseCompilerDiagnosticLine(std::string_view line, const std::string &sourcePath, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
 	static const DiagnosticSeverityMarker markers[] = {{": fatal error:", "fatal error"}, {": error:", "error"}, {": warning:", "warning"}, {": note:", "note"}};
 	std::size_t markerPos = std::string::npos;
 	const DiagnosticSeverityMarker *matchedMarker = nullptr;
@@ -83,7 +84,7 @@ bool parseCompilerDiagnosticLine(const std::string &line, const std::string &sou
 	}
 	if (matchedMarker == nullptr) return false;
 
-	const std::string location = line.substr(0, markerPos);
+	const std::string_view location = line.substr(0, markerPos);
 	const std::size_t lastColon = location.rfind(':');
 	std::size_t lineColon = std::string::npos;
 	std::size_t sourceLine = 0;
@@ -100,23 +101,20 @@ bool parseCompilerDiagnosticLine(const std::string &line, const std::string &sou
 		sourceColumn = 1;
 	}
 	if (sourceLine == 0 || sourceColumn == 0) return false;
-	const std::string diagnosticPath = location.substr(0, lineColon);
-
-	diagnostic.sourcePath = diagnosticPath;
+	diagnostic.sourcePath = location.substr(0, lineColon);
 	diagnostic.sourceLine = sourceLine;
 	diagnostic.sourceColumn = sourceColumn;
 	diagnostic.severity = matchedMarker->severity;
 	diagnostic.text = line.substr(markerPos + std::strlen(matchedMarker->marker));
-	while (!diagnostic.text.empty() && diagnostic.text.front() == ' ')
-		diagnostic.text.erase(diagnostic.text.begin());
+	diagnostic.text.erase(0, diagnostic.text.find_first_not_of(' '));
 	diagnostic.sourceOffset = 0;
 	diagnostic.outputOffset = outputOffset;
 	diagnostic.problemOffset = 0;
-	diagnostic.sourceAvailable = compilerDiagnosticPathMatches(diagnosticPath, sourcePath);
+	diagnostic.sourceAvailable = compilerDiagnosticPathMatches(diagnostic.sourcePath, sourcePath);
 	return true;
 }
 
-bool parseLatexSourceDiagnosticLine(const std::string &line, const std::string &sourcePath, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
+bool parseLatexSourceDiagnosticLine(std::string_view line, const std::string &sourcePath, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
 	std::size_t lineColon = std::string::npos;
 	std::size_t textColon = std::string::npos;
 	std::size_t sourceLine = 0;
@@ -132,15 +130,14 @@ bool parseLatexSourceDiagnosticLine(const std::string &line, const std::string &
 	}
 	if (lineColon == std::string::npos || textColon == std::string::npos || sourceLine == 0) return false;
 
-	const std::string diagnosticPath = line.substr(0, lineColon);
+	const std::string diagnosticPath(line.substr(0, lineColon));
 	if (!compilerDiagnosticPathMatches(diagnosticPath, sourcePath)) return false;
 
 	diagnostic.sourcePath = diagnosticPath;
 	diagnostic.sourceLine = sourceLine;
 	diagnostic.sourceColumn = 1;
 	diagnostic.text = line.substr(textColon + 1);
-	while (!diagnostic.text.empty() && diagnostic.text.front() == ' ')
-		diagnostic.text.erase(diagnostic.text.begin());
+	diagnostic.text.erase(0, diagnostic.text.find_first_not_of(' '));
 	if (diagnostic.text.empty()) return false;
 	diagnostic.severity = diagnostic.text.find("Warning:") != std::string::npos ? "warning" : "error";
 	diagnostic.sourceOffset = 0;
@@ -150,7 +147,7 @@ bool parseLatexSourceDiagnosticLine(const std::string &line, const std::string &
 	return true;
 }
 
-bool parseCompilerDriverDiagnosticLine(const std::string &line, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
+bool parseCompilerDriverDiagnosticLine(std::string_view line, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
 	static const DiagnosticSeverityMarker markers[] = {{"warning:", "warning"}, {"note:", "note"}};
 	std::size_t markerPos = std::string::npos;
 	const DiagnosticSeverityMarker *matchedMarker = nullptr;
@@ -174,8 +171,7 @@ bool parseCompilerDriverDiagnosticLine(const std::string &line, std::size_t outp
 	diagnostic.sourceColumn = 0;
 	diagnostic.severity = matchedMarker->severity;
 	diagnostic.text = line.substr(markerPos + std::strlen(matchedMarker->marker));
-	while (!diagnostic.text.empty() && diagnostic.text.front() == ' ')
-		diagnostic.text.erase(diagnostic.text.begin());
+	diagnostic.text.erase(0, diagnostic.text.find_first_not_of(' '));
 	diagnostic.sourceOffset = 0;
 	diagnostic.outputOffset = outputOffset;
 	diagnostic.problemOffset = 0;
@@ -183,12 +179,12 @@ bool parseCompilerDriverDiagnosticLine(const std::string &line, std::size_t outp
 	return true;
 }
 
-bool parseLatexBangDiagnosticLine(const std::string &line, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
+bool parseLatexBangDiagnosticLine(std::string_view line, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
 	if (line.rfind("! ", 0) != 0) return false;
-	std::string text = line.substr(2);
+	std::string_view text = line.substr(2);
 
 	while (!text.empty() && text.front() == ' ')
-		text.erase(text.begin());
+		text.remove_prefix(1);
 	if (text.empty() || text.rfind("==>", 0) == 0 || text == "Emergency stop.") return false;
 
 	diagnostic.sourcePath = "LaTeX";
@@ -203,7 +199,7 @@ bool parseLatexBangDiagnosticLine(const std::string &line, std::size_t outputOff
 	return true;
 }
 
-bool parseLatexBuildWarningLine(const std::string &line, const std::string &sourcePath, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
+bool parseLatexBuildWarningLine(std::string_view line, const std::string &sourcePath, std::size_t outputOffset, MRCompilerDiagnostic &diagnostic) {
 	static const DiagnosticSeverityMarker markers[] = {{"LaTeX Warning:", "LaTeX"}, {"Package ", "Package"}, {"Class ", "Class"}};
 	const DiagnosticSeverityMarker *matchedMarker = nullptr;
 	std::size_t markerPos = std::string::npos;
@@ -225,8 +221,7 @@ bool parseLatexBuildWarningLine(const std::string &line, const std::string &sour
 		diagnostic.sourcePath = line.substr(0, warningPos);
 		diagnostic.text = line.substr(warningPos + std::strlen(" Warning:"));
 	}
-	while (!diagnostic.text.empty() && diagnostic.text.front() == ' ')
-		diagnostic.text.erase(diagnostic.text.begin());
+	diagnostic.text.erase(0, diagnostic.text.find_first_not_of(' '));
 	if (diagnostic.text.empty()) return false;
 	diagnostic.sourceLine = 0;
 	diagnostic.sourceColumn = 0;
@@ -380,24 +375,18 @@ void normalizeProjectionRanges(std::vector<MRTextBufferModel::Range> &ranges) {
 	ranges = std::move(merged);
 }
 
-std::vector<MRCompilerDiagnostic> parseCompilerDiagnostics(const std::string &text, const std::string &sourcePath, const std::atomic_bool *cancelFlag) {
+std::vector<MRCompilerDiagnostic> parseCompilerDiagnostics(const MRTextBufferModel::ReadSnapshot &output, const std::string &sourcePath, const std::atomic_bool *cancelFlag) {
 	std::vector<MRCompilerDiagnostic> diagnostics;
-	const std::size_t textLength = text.size();
-	std::size_t lineStart = 0;
-
-	while (lineStart < textLength) {
-		if (projectionCancelled(cancelFlag)) return std::vector<MRCompilerDiagnostic>();
-		std::size_t lineEnd = text.find('\n', lineStart);
+	mr::editor::SnapshotLineReader reader(output, 0);
+	while (reader.offset() < output.length()) {
+		if (projectionCancelled(cancelFlag)) return {};
+		const std::size_t lineStart = reader.offset();
+		const std::string_view line = reader.nextLfLine();
 		MRCompilerDiagnostic diagnostic;
-
-		if (lineEnd == std::string::npos) lineEnd = textLength;
-		const std::string line = text.substr(lineStart, lineEnd - lineStart);
 		if (parseCompilerDiagnosticLine(line, sourcePath, lineStart, diagnostic) || parseLatexSourceDiagnosticLine(line, sourcePath, lineStart, diagnostic) ||
 		    parseCompilerDriverDiagnosticLine(line, lineStart, diagnostic) || parseLatexBangDiagnosticLine(line, lineStart, diagnostic) ||
 		    parseLatexBuildWarningLine(line, sourcePath, lineStart, diagnostic))
 			diagnostics.push_back(std::move(diagnostic));
-		if (lineEnd == textLength) break;
-		lineStart = lineEnd + 1;
 	}
 	return diagnostics;
 }
@@ -543,16 +532,29 @@ std::shared_ptr<const MRBentoDiagnosticsProjectionPayload> mrBuildBentoDiagnosti
 	projection->trackNotes = trackNotes;
 	if (projectionCancelled(cancelFlag)) return std::shared_ptr<const MRBentoDiagnosticsProjectionPayload>();
 	if (parseOutput)
-		projectedDiagnostics = parseCompilerDiagnostics(outputSnapshot.text(), sourcePath, cancelFlag);
+		projectedDiagnostics = parseCompilerDiagnostics(outputSnapshot, sourcePath, cancelFlag);
 	else if (diagnostics != nullptr)
 		projectedDiagnostics = *diagnostics;
-	if (parseOutput)
-		for (MRCompilerDiagnostic &diagnostic : projectedDiagnostics)
-			if (diagnostic.sourceAvailable) {
-				const std::size_t lineStart = diagnosticSourceSnapshot.lineStartByIndex(diagnostic.sourceLine > 0 ? diagnostic.sourceLine - 1 : 0);
-				const std::size_t lineEnd = diagnosticSourceSnapshot.lineEnd(lineStart);
-				diagnostic.sourceOffset = sourceOffsetForCompilerColumn(diagnosticSourceSnapshot, lineStart, lineEnd, diagnostic.sourceColumn);
-			}
+	if (parseOutput) {
+		std::size_t previousLine = 0;
+		std::size_t lineStart = 0;
+		for (MRCompilerDiagnostic &diagnostic : projectedDiagnostics) {
+			if (!diagnostic.sourceAvailable) continue;
+			if (projectionCancelled(cancelFlag)) return {};
+			const std::size_t line = diagnostic.sourceLine > 0 ? diagnostic.sourceLine - 1 : 0;
+			// Compiler messages often refer to consecutive lines. For a jump
+			// or a request past EOF keep the snapshot's normal index rules.
+			if (line > previousLine && line - previousLine <= 64 && lineStart < diagnosticSourceSnapshot.length()) {
+				for (std::size_t i = previousLine; i < line && lineStart < diagnosticSourceSnapshot.length(); ++i)
+					lineStart = diagnosticSourceSnapshot.nextLine(lineStart);
+				if (lineStart == diagnosticSourceSnapshot.length()) lineStart = diagnosticSourceSnapshot.lineStartByIndex(line);
+			} else if (line != previousLine)
+				lineStart = diagnosticSourceSnapshot.lineStartByIndex(line);
+			previousLine = line;
+			const std::size_t lineEnd = diagnosticSourceSnapshot.lineEnd(lineStart);
+			diagnostic.sourceOffset = sourceOffsetForCompilerColumn(diagnosticSourceSnapshot, lineStart, lineEnd, diagnostic.sourceColumn);
+		}
+	}
 	if (!remapDiagnosticsForSourceChanges(projectedDiagnostics, sourceChanges, sourceSnapshot, cancelFlag)) {
 		if (!projectionCancelled(cancelFlag) && errorMessage != nullptr)
 			*errorMessage = "diagnostic source-change chain is inconsistent";

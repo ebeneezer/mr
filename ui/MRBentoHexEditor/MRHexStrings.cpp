@@ -1,7 +1,5 @@
 #include "MRHexStrings.hpp"
 
-#include "MRHexUtf8.hpp"
-
 namespace {
 
 bool isPrintableAscii(unsigned char value) noexcept {
@@ -10,7 +8,7 @@ bool isPrintableAscii(unsigned char value) noexcept {
 
 // A visible multibyte character needs just one valid immediate neighbor.
 // Continuation bytes are never leading bytes, so only one previous width can fit.
-bool utf8SpanAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, std::size_t &width) noexcept {
+bool utf8SpanAt(MRHexByteReader &snapshot, std::size_t offset, std::size_t &width) noexcept {
 	if (!mrHexUtf8CodePointAt(snapshot, offset, width)) return false;
 	std::size_t neighbor = 0;
 	if (mrHexUtf8CodePointAt(snapshot, offset + width, neighbor)) return true;
@@ -21,7 +19,7 @@ bool utf8SpanAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t off
 
 } // namespace
 
-MRHexStringCell mrHexStringCellAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool classifyTerminator) noexcept {
+MRHexStringCell mrHexStringCellAt(MRHexByteReader &snapshot, std::size_t offset, bool classifyTerminator) noexcept {
 	MRHexStringCell cell{};
 	const std::size_t length = snapshot.length();
 	if (offset >= length) return cell;
@@ -48,4 +46,9 @@ MRHexStringCell mrHexStringCellAt(const MRTextBufferModel::ReadSnapshot &snapsho
 	for (std::size_t index = 0; index < width; ++index)
 		cell.text[index] = snapshot.charAt(offset + index);
 	return cell;
+}
+
+MRHexStringCell mrHexStringCellAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool classifyTerminator) noexcept {
+	MRHexByteReader reader(snapshot);
+	return mrHexStringCellAt(reader, offset, classifyTerminator);
 }

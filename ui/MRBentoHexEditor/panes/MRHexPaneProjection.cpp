@@ -202,6 +202,7 @@ std::shared_ptr<const MRHexPaneProjectionPayload> mrBuildHexPaneProjection(const
 		return std::shared_ptr<const MRHexPaneProjectionPayload>();
 	projection->rows.resize(rowCount);
 	projection->cells.resize(rowCount * columnCount);
+	MRHexByteReader reader(snapshot);
 	for (std::size_t row = 0; row < rowCount; ++row) {
 		if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) return std::shared_ptr<const MRHexPaneProjectionPayload>();
 		if (row > std::numeric_limits<std::size_t>::max() - key.firstRecord) continue;
@@ -225,12 +226,12 @@ std::shared_ptr<const MRHexPaneProjectionPayload> mrBuildHexPaneProjection(const
 			MRHexPaneProjectedCell &cell = projection->cells[row * columnCount + column];
 			const std::size_t offset = displayOffset + column;
 			if (key.role == MRHexPaneRole::Strings) {
-				const MRHexStringCell stringCell = mrHexStringCellAt(snapshot, offset, false);
+				const MRHexStringCell stringCell = mrHexStringCellAt(reader, offset, false);
 
 				std::memcpy(cell.text, stringCell.text, sizeof(stringCell.text));
 				if (stringCell.kind != MRHexStringSpanKind::Hidden) projection->hasVisibleString = true;
 			} else
-				formatByte(key.role, static_cast<unsigned char>(snapshot.charAt(offset)), cell);
+				formatByte(key.role, static_cast<unsigned char>(reader.charAt(offset)), cell);
 		}
 	}
 	return projection;

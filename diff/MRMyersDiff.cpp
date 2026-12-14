@@ -214,19 +214,27 @@ bool appendDiffRange(const std::vector<std::string> &leftLines, const std::vecto
 namespace mr {
 namespace diff {
 
-void mrSplitTextLinesForDiff(std::string_view text, std::vector<std::string> &lines) {
-	lines.clear();
+void mrAppendTextLinesForDiff(std::string_view text, std::vector<std::string> &lines, bool finalPiece) {
+	// The last row is open across pieces. CR is data until LF or EOF.
 	std::size_t start = 0;
-
-	while (start < text.size()) {
-		std::size_t end = text.find('\n', start);
-		if (end == std::string_view::npos) end = text.size();
-		std::size_t lineEnd = end;
-		if (lineEnd > start && text[lineEnd - 1] == '\r') --lineEnd;
-		lines.emplace_back(text.data() + start, lineEnd - start);
-		start = end < text.size() ? end + 1 : text.size();
+	if (!lines.empty()) {
+		const std::size_t end = text.find('\n');
+		lines.back().append(text.substr(0, end));
+		if (end != std::string_view::npos || finalPiece) {
+			if (!lines.back().empty() && lines.back().back() == '\r') lines.back().pop_back();
+		}
+		if (end == std::string_view::npos) return;
+		start = end + 1;
 	}
-	if (!text.empty() && text.back() == '\n') lines.emplace_back();
+	while (start < text.size()) {
+		const std::size_t lf = text.find('\n', start);
+		std::size_t end = lf == std::string_view::npos ? text.size() : lf;
+		if ((lf != std::string_view::npos || finalPiece) && end > start && text[end - 1] == '\r') --end;
+		lines.emplace_back(text.data() + start, end - start);
+		if (lf == std::string_view::npos) return;
+		start = lf + 1;
+	}
+	if (!text.empty()) lines.emplace_back();
 }
 
 bool mrComputeMyersDiff(const std::vector<std::string> &leftLines, const std::vector<std::string> &rightLines, std::vector<MRDiffHunk> &hunks, std::string *errorText, const std::atomic_bool *cancelFlag) {

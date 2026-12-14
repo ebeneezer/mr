@@ -168,50 +168,35 @@ std::shared_ptr<const std::vector<MRBentoFileCompareChangeGroup>> buildChangeGro
 	return groups;
 }
 
-void appendDisplayLine(std::string &text, std::vector<unsigned char> &lineKinds,
-	                   const std::string &line, unsigned char lineKind) {
-	if (!lineKinds.empty()) text.push_back('\n');
-	text += line;
-	lineKinds.push_back(lineKind);
-}
-
 void buildReadOnlyProjection(const MRBentoFileCompareDiffPayload &diff, bool original,
-	                         const std::atomic_bool *cancelFlag, std::string &text,
-	                         std::vector<unsigned char> &lineKinds) {
+                             const std::atomic_bool *cancelFlag, std::string &text,
+                             std::vector<unsigned char> &lineKinds) {
 	const std::vector<std::string> &sourceLines = original ? *diff.originalLines : *diff.compareLines;
+	std::size_t rows = 0;
+	for (const mr::diff::MRDiffHunk &hunk : diff.hunks) rows += hunk.count;
+	std::size_t bytes = rows ? rows - 1 : 0;
+	for (const std::string &line : sourceLines) bytes += line.size();
+	lineKinds.reserve(rows);
+	text.reserve(bytes);
 
 	for (const mr::diff::MRDiffHunk &hunk : diff.hunks) {
 		if (projectionCancelled(cancelFlag)) return;
-		switch (hunk.op) {
-			case mr::diff::MRDiffOp::Equal:
-			case mr::diff::MRDiffOp::Delete:
-				if (!original && hunk.op == mr::diff::MRDiffOp::Delete) {
-					for (std::size_t index = 0; index < hunk.count; ++index)
-						appendDisplayLine(text, lineKinds, std::string(), mrfclkOffset);
-					break;
-				}
-				for (std::size_t index = 0; index < hunk.count; ++index) {
-					const std::size_t lineIndex = original ? hunk.leftStart + index : hunk.rightStart + index;
-					if (lineIndex < sourceLines.size())
-						appendDisplayLine(text, lineKinds, sourceLines[lineIndex],
-						                  hunk.op == mr::diff::MRDiffOp::Equal ? mrfclkEqual : mrfclkMissing);
-				}
-				break;
-			case mr::diff::MRDiffOp::Insert:
-				if (original) {
-					for (std::size_t index = 0; index < hunk.count; ++index)
-						appendDisplayLine(text, lineKinds, std::string(), mrfclkOffset);
-					break;
-				}
-				for (std::size_t index = 0; index < hunk.count; ++index) {
-					const std::size_t lineIndex = hunk.rightStart + index;
-					if (lineIndex < sourceLines.size())
-						appendDisplayLine(text, lineKinds, sourceLines[lineIndex], mrfclkInsert);
-				}
-				break;
-			default:
-				break;
+		const bool gap = original ? hunk.op == mr::diff::MRDiffOp::Insert : hunk.op == mr::diff::MRDiffOp::Delete;
+		if (gap) {
+			if (hunk.count == 0) continue;
+			text.append(hunk.count - (lineKinds.empty() ? 1 : 0), '\n');
+			lineKinds.insert(lineKinds.end(), hunk.count, mrfclkOffset);
+			continue;
 		}
+		const std::size_t start = original ? hunk.leftStart : hunk.rightStart;
+		if (start >= sourceLines.size()) continue;
+		const std::size_t count = std::min(hunk.count, sourceLines.size() - start);
+		const unsigned char kind = hunk.op == mr::diff::MRDiffOp::Equal ? mrfclkEqual : (original ? mrfclkMissing : mrfclkInsert);
+		for (std::size_t i = 0; i < count; ++i) {
+			if (i || !lineKinds.empty()) text.push_back('\n');
+			text += sourceLines[start + i];
+		}
+		lineKinds.insert(lineKinds.end(), count, kind);
 	}
 }
 
@@ -354,10 +339,12 @@ std::shared_ptr<const MRBentoFileCompareAcquisitionPayload> mrBuildBentoFileComp
 	const MRTextBufferModel::ReadSnapshot &snapshot, std::uint64_t generation, bool original,
 	const std::atomic_bool *cancelFlag) {
 	if (projectionCancelled(cancelFlag)) return std::shared_ptr<const MRBentoFileCompareAcquisitionPayload>();
-	const std::string &text = snapshot.text();
-	if (projectionCancelled(cancelFlag)) return std::shared_ptr<const MRBentoFileCompareAcquisitionPayload>();
-	std::shared_ptr<std::vector<std::string>> lines = std::make_shared<std::vector<std::string>>();
-	mr::diff::mrSplitTextLinesForDiff(text, *lines);
+	auto lines = std::make_shared<std::vector<std::string>>();
+	for (std::size_t i = 0; i < snapshot.pieceCount(); ++i) {
+		if (projectionCancelled(cancelFlag)) return {};
+		const auto piece = snapshot.pieceChunk(i);
+		mr::diff::mrAppendTextLinesForDiff(std::string_view(piece.data, piece.length), *lines, i + 1 == snapshot.pieceCount());
+	}
 	if (projectionCancelled(cancelFlag)) return std::shared_ptr<const MRBentoFileCompareAcquisitionPayload>();
 
 	std::shared_ptr<MRBentoFileCompareAcquisitionPayload> payload =

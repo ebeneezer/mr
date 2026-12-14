@@ -26,7 +26,24 @@ const Utf8LeadingByteRange *utf8LeadingByteRange(unsigned char value) noexcept {
 
 } // namespace
 
-bool mrHexUtf8CodePointAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, std::size_t &width) noexcept {
+MRHexByteReader::MRHexByteReader(const MRTextBufferModel::ReadSnapshot &snapshot) noexcept
+    : mSnapshot(snapshot), mLength(snapshot.length()), mPiece(snapshot.pieceChunk(0)) {
+}
+
+char MRHexByteReader::seek(std::size_t offset) noexcept {
+	if (offset >= mLength) return '\0';
+	while (offset < mStart) {
+		mPiece = mSnapshot.pieceChunk(--mIndex);
+		mStart -= mPiece.length;
+	}
+	while (offset - mStart >= mPiece.length) {
+		mStart += mPiece.length;
+		mPiece = mSnapshot.pieceChunk(++mIndex);
+	}
+	return mPiece.data[offset - mStart];
+}
+
+bool mrHexUtf8CodePointAt(MRHexByteReader &snapshot, std::size_t offset, std::size_t &width) noexcept {
 	if (offset >= snapshot.length()) return false;
 	const unsigned char first = static_cast<unsigned char>(snapshot.charAt(offset));
 	const Utf8LeadingByteRange *range = utf8LeadingByteRange(first);

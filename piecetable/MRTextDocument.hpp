@@ -518,6 +518,9 @@ class SnapshotLineReader {
 	}
 
 	[[nodiscard]] std::string_view next();
+	// Compiler output uses LF records. Keep any CR
+	// in the returned view for the consumer to interpret.
+	[[nodiscard]] std::string_view nextLfLine();
 
  private:
 	void advancePiece() noexcept;

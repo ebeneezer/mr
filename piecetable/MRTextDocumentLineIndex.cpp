@@ -435,6 +435,23 @@ void SnapshotLineReader::advancePiece() noexcept {
 	mPiece = PieceChunkView();
 }
 
+std::string_view SnapshotLineReader::nextLfLine() {
+	mJoinedLine.clear();
+	while (mPiece.length != 0) {
+		const Offset local = mOffset - mPieceStart;
+		const std::string_view remaining(mPiece.data + local, mPiece.length - local);
+		const std::size_t lf = remaining.find('\n');
+		const std::string_view part = remaining.substr(0, lf);
+		mOffset += part.size() + (lf != std::string_view::npos);
+		if (mOffset == mPieceStart + mPiece.length) advancePiece();
+		const bool complete = lf != std::string_view::npos || mPiece.length == 0;
+		if (complete && mJoinedLine.empty()) return part;
+		mJoinedLine.append(part);
+		if (complete) break;
+	}
+	return mJoinedLine;
+}
+
 std::string_view SnapshotLineReader::next() {
 	if (mPiece.length == 0) {
 		// A provisional packet can reach EOF before its estimated last line.
