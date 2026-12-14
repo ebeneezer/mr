@@ -7,6 +7,8 @@
 
 bool MRFEBlockOps::shiftCurrentBlockToTab(MRFileEditor &editor, bool indent, std::string *errorText) {
 	if (errorText != nullptr) errorText->clear();
+	// Line and stream shifts use these bounds. Converting a stream to a
+	// line block normalizes the new bounds in setCommittedBlock.
 	normalize(editor);
 	switch (mGeometry.mode) {
 	case MRFEBlockMode::Line:
@@ -29,7 +31,6 @@ bool MRFEBlockOps::shiftCurrentLineBlockToTab(MRFileEditor &editor, bool indent,
 		if (errorText != nullptr) *errorText = "Editor is read-only.";
 		return false;
 	}
-	normalize(editor);
 	if (mGeometry.mode != MRFEBlockMode::Line) {
 		if (errorText != nullptr) *errorText = "Line block required.";
 		return false;
@@ -62,7 +63,7 @@ bool MRFEBlockOps::shiftCurrentLineBlockToTab(MRFileEditor &editor, bool indent,
 		if (hasTab) bytes = line.find_first_not_of(" \t", bytes);
 		if (bytes == std::string_view::npos) continue;
 		// Only tabs require the editor's display-column calculation.
-		const int column = hasTab ? editor.leadingIndentColumnForLine(lineStart) : static_cast<int>(bytes) + 1;
+		const int column = hasTab ? editor.leadingIndentColumnForText(line) : static_cast<int>(bytes) + 1;
 		if (blockIndentColumn == 0 || column < blockIndentColumn) blockIndentColumn = column;
 		if (!indent && blockIndentColumn == 1) break;
 		prefixes.push_back({lineStart, bytes, column});
@@ -92,7 +93,9 @@ bool MRFEBlockOps::shiftCurrentLineBlockToTab(MRFileEditor &editor, bool indent,
 			replacement = buildEditIndentFill(settings, 1, targetColumn, settings.tabExpand);
 			previousTarget = targetColumn;
 		}
-		if (it->bytes == replacement.size() && snapshot.lineText(it->start).compare(0, it->bytes, replacement) == 0) continue;
+		// Equal byte counts can still move the text when a tab replaces a space.
+		if (it->bytes == replacement.size() && editor.leadingIndentColumnForText(replacement) == it->column &&
+		    snapshot.lineText(it->start).compare(0, it->bytes, replacement) == 0) continue;
 		transaction.replace(MRTextBufferModel::Range(it->start, it->start + it->bytes), replacement);
 		blockEnd = blockEnd - it->bytes + replacement.size();
 	}
@@ -115,7 +118,6 @@ bool MRFEBlockOps::shiftCurrentStreamBlockToTab(MRFileEditor &editor, bool inden
 		if (errorText != nullptr) *errorText = "No visible block marked.";
 		return false;
 	}
-	normalize(editor);
 	if (mGeometry.mode != MRFEBlockMode::Stream) {
 		if (errorText != nullptr) *errorText = "Stream block required.";
 		return false;

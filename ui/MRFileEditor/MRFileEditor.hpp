@@ -455,6 +455,7 @@ class MRFileEditor : public TScroller {
 		bool newLineWithPreferredIndent();
 
 		int leadingIndentColumnForLine(std::size_t lineStart) const noexcept;
+		int leadingIndentColumnForText(std::string_view text) const noexcept;
 
 		int inferredShellIndentStepColumns(std::size_t lineStart, const MREditSetupSettings &settings) const noexcept;
 

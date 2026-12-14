@@ -189,7 +189,7 @@ bool MRFileEditor::prettifyBlockOrFile() {
 		}
 
 		if (hasContent) {
-			int targetColumn = leadingIndentColumnForLine(lineStart);
+			int targetColumn = leadingIndentColumnForText(lineText);
 			std::string_view body(lineText.data() + leadingBytes, lineText.size() - leadingBytes);
 			while (!body.empty() && (body.back() == ' ' || body.back() == '\t')) body.remove_suffix(1);
 			const bool runInBrace = cFamily && uiIndentStyle == MRUiIndentStyle::Horstmann && body.size() > 1 && body.front() == '{' &&

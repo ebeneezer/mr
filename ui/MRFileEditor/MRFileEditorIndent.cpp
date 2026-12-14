@@ -1494,26 +1494,17 @@ bool MRFileEditor::newLineWithIndent(const std::string &fill) {
 }
 
 int MRFileEditor::leadingIndentColumnForLine(std::size_t lineStart) const noexcept {
-	const MREditSetupSettings settings = effectiveEditSetupSettings();
-	std::string lineText = mBufferModel.lineText(lineStart);
-	TStringView line(lineText.data(), lineText.size());
-	std::size_t index = 0;
-	int visualColumn = 0;
+	return leadingIndentColumnForText(mBufferModel.lineText(lineStart));
+}
 
-	while (index < line.size()) {
-		if (line[index] != ' ' && line[index] != '\t') break;
-		std::size_t next = index;
-		std::size_t width = 0;
-		if (!nextDisplayChar(line, next, width, visualColumn, settings)) break;
-		visualColumn += static_cast<int>(width);
-		index = next;
-	}
-	return visualColumn + 1;
+int MRFileEditor::leadingIndentColumnForText(std::string_view text) const noexcept {
+	const TStringView prefix(text.data(), leadingIndentBytes(text));
+	return displayWidthForText(prefix, effectiveEditSetupSettings()) + 1;
 }
 
 int MRFileEditor::inferredShellIndentStepColumns(std::size_t lineStart, const MREditSetupSettings &settings) const noexcept {
-	const int baseColumn = leadingIndentColumnForLine(lineStart);
 	const std::string currentLineText = mBufferModel.lineText(lineStart);
+	const int baseColumn = leadingIndentColumnForText(currentLineText);
 	const std::size_t currentIndentLength = leadingIndentBytes(currentLineText);
 	const std::string_view currentIndent(currentLineText.data(), currentIndentLength);
 	std::size_t currentLineStart = lineStart;
@@ -1526,7 +1517,7 @@ int MRFileEditor::inferredShellIndentStepColumns(std::size_t lineStart, const MR
 		const std::string previousLineText = mBufferModel.lineText(previousLineStart);
 		if (trimView(previousLineText).empty()) continue;
 
-		const int previousColumn = leadingIndentColumnForLine(previousLineStart);
+		const int previousColumn = leadingIndentColumnForText(previousLineText);
 		if (previousColumn < baseColumn) {
 			const std::size_t previousIndentLength = leadingIndentBytes(previousLineText);
 			const std::string_view previousIndent(previousLineText.data(), previousIndentLength);
@@ -1567,10 +1558,9 @@ std::string MRFileEditor::automaticIndentFillForCursor() const {
 	const std::string lineText = mBufferModel.lineText(lineStart);
 	const std::size_t cursorColumn = cursor - lineStart;
 	const std::size_t indentBytes = leadingIndentBytes(lineText);
-	const int targetColumn = leadingIndentColumnForLine(lineStart);
-
 	if (trimView(lineText).empty()) return std::string();
 	if (cursorColumn < indentBytes) return std::string();
+	const int targetColumn = leadingIndentColumnForText(lineText);
 	return buildEditIndentFill(settings, 1, targetColumn, settings.tabExpand);
 }
 
@@ -1728,7 +1718,7 @@ int MRFileEditor::smartIndentTargetColumnForContext(std::size_t lineStart, std::
 				const std::string_view candidateTrimmed = trimView(candidateLineText);
 				if (candidateTrimmed.empty()) continue;
 
-				const int candidateColumn = leadingIndentColumnForLine(candidateLineStart);
+				const int candidateColumn = leadingIndentColumnForText(candidateLineText);
 				if (candidateColumn > baseColumn) {
 					targetColumn = candidateColumn;
 					break;
@@ -1750,7 +1740,7 @@ int MRFileEditor::smartIndentTargetColumnForContext(std::size_t lineStart, std::
 				const std::string_view candidateTrimmed = trimView(candidateLineText);
 				if (candidateTrimmed.empty() || candidateTrimmed.starts_with("#")) continue;
 
-				const int candidateColumn = leadingIndentColumnForLine(candidateLineStart);
+				const int candidateColumn = leadingIndentColumnForText(candidateLineText);
 				if (candidateColumn > baseColumn) {
 					targetColumn = candidateColumn;
 					break;
@@ -1773,7 +1763,7 @@ int MRFileEditor::smartIndentTargetColumnForContext(std::size_t lineStart, std::
 				const std::string_view candidateTrimmed = trimView(candidateLineText);
 				if (candidateTrimmed.empty() || candidateTrimmed.starts_with("#")) continue;
 
-				const int candidateColumn = leadingIndentColumnForLine(candidateLineStart);
+				const int candidateColumn = leadingIndentColumnForText(candidateLineText);
 				if (candidateColumn > baseColumn) {
 					targetColumn = candidateColumn;
 					break;
@@ -1805,7 +1795,7 @@ int MRFileEditor::smartIndentTargetColumnForContext(std::size_t lineStart, std::
 				}
 				if (candidateTrimmed.starts_with("#")) continue;
 
-				const int candidateColumn = leadingIndentColumnForLine(candidateLineStart);
+				const int candidateColumn = leadingIndentColumnForText(candidateLineText);
 				if (candidateColumn > baseColumn) {
 					targetColumn = candidateColumn;
 					break;
@@ -1923,7 +1913,7 @@ int MRFileEditor::smartDedentTargetColumnForLine(std::size_t lineStart, int base
 		const std::string_view candidateTrimmed = trimView(candidateLineText);
 		if (isDedentSearchSkippableLine(candidateTrimmed, language)) continue;
 
-		const int originalCandidateColumn = leadingIndentColumnForLine(candidateLineStart);
+		const int originalCandidateColumn = leadingIndentColumnForText(candidateLineText);
 		const int candidateColumn = formattedIndentColumnForLine(candidateLineStart, formattedLineStarts, formattedColumns, originalCandidateColumn);
 		if (candidateColumn > baseColumn) continue;
 
