@@ -44,12 +44,21 @@ bool checkUnicodeTransfer() {
 	MREditWindow target(TRect(0, 0, 80, 25), "Target", 2);
 	const std::string text = "xabc!\r\nxäbc!\nxabe\u0301!";
 	source.getEditor()->bufferModel().setText(text);
+	// Keep the first CR and LF in different pieces during source removal.
+	source.getEditor()->bufferModel().document().replace({6, 7}, "\n");
 	target.getEditor()->bufferModel().setText("a\nb\nc");
 	target.getEditor()->setInsertModeEnabled(true);
 	source.applyCommittedBlockState(MREditWindow::bmColumn, false, 1, static_cast<unsigned>(text.size() - 1), 1, 4);
 	target.getEditor()->setCursorOffset(1);
-	return source.copyBlockTo(target) && checkRectangle(target, 1, 3, 2, 3) &&
-	       target.getEditor()->snapshotText() == "aabc\nbäbc\ncabe\u0301" && source.getEditor()->snapshotText() == text;
+	const std::string inserted = "aabc\nbäbc\ncabe\u0301";
+	if (!source.copyBlockTo(target) || !checkRectangle(target, 1, 3, 2, 3) ||
+	    target.getEditor()->snapshotText() != inserted || source.getEditor()->snapshotText() != text) return false;
+	if (!target.getEditor()->revertUndoSuffix(0)) return false;
+	target.getEditor()->setCursorOffset(1);
+	if (!source.moveBlockTo(target) || !checkRectangle(target, 1, 3, 2, 3) ||
+	    target.getEditor()->snapshotText() != inserted || source.getEditor()->snapshotText() != "x!\r\nx!\nx!") return false;
+	return source.getEditor()->revertUndoSuffix(0) && source.getEditor()->snapshotText() == text &&
+	       target.getEditor()->revertUndoSuffix(0) && target.getEditor()->snapshotText() == "a\nb\nc";
 }
 
 }

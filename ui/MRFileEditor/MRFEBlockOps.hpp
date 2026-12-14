@@ -134,7 +134,7 @@ class MRFEBlockOps {
 	bool runBlockOperation(MRFileEditor &editor, BlockOperation operation, std::string *errorText = nullptr);
 	bool runWindowBlockOperation(MRFileEditor &sourceEditor, MRFEBlockOps &targetOps, MRFileEditor &targetEditor, int sourceWindowId, int targetWindowId, BlockOperation operation, std::string *errorText = nullptr);
 	bool executeCursorMove(MRFileEditor &editor, std::string *errorText = nullptr);
-	bool executeDelete(MRFileEditor &editor, std::string *errorText = nullptr);
+	bool removeCurrentBlock(MRFileEditor &editor, BlockOperation operation, std::string *errorText);
 	bool shiftCurrentBlockToTab(MRFileEditor &editor, bool indent, std::string *errorText = nullptr);
 	bool shiftCurrentColumnBlockToTab(MRFileEditor &editor, bool indent, std::string *errorText = nullptr);
 	bool shiftCurrentLineBlockToTab(MRFileEditor &editor, bool indent, std::string *errorText = nullptr);
@@ -142,7 +142,6 @@ class MRFEBlockOps {
 	bool captureTransferPayload(MRFileEditor &editor, MRFEArenaAllocator &arena, std::string *errorText = nullptr);
 	bool prepareTransferMessage(MRFileEditor &editor, int sourceWindowId, int targetWindowId, TransferMode mode, MRFEArenaAllocator &arena, TransferMessage &message, std::string *errorText = nullptr);
 	bool insertTransferMessage(MRFileEditor &editor, const TransferMessage &message, std::string *errorText = nullptr);
-	bool removeCurrentBlockForMove(MRFileEditor &editor, std::string *errorText = nullptr);
 	bool shiftCurrentColumnBlockHorizontally(MRFileEditor &editor, int destCol, ColumnHorizontalShiftMode mode, std::string *errorText = nullptr);
 	bool shiftCurrentStreamBlockHorizontally(MRFileEditor &editor, int destCol, StreamHorizontalShiftMode mode, std::string *errorText = nullptr);
 
