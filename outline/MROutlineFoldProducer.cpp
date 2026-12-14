@@ -1,6 +1,7 @@
 #include "MROutlineFoldProducer.hpp"
 
 #include "../app/utils/MRStringUtils.hpp"
+#include "../piecetable/MRTextDocumentLineIndex.hpp"
 #include "../ui/MRSyntaxBasic.hpp"
 
 #include <algorithm>
@@ -8,7 +9,6 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
-#include <set>
 #include <string_view>
 
 namespace {
@@ -100,12 +100,6 @@ struct MROutlineAcceptedKey {
 	std::size_t line = 0;
 	MROutlineKind kind = mrokUnknown;
 	std::string name;
-
-	bool operator<(const MROutlineAcceptedKey &other) const noexcept {
-		if (line != other.line) return line < other.line;
-		if (kind != other.kind) return kind < other.kind;
-		return name < other.name;
-	}
 };
 
 bool outlineBuildCancelled(const std::atomic_bool *cancelFlag) noexcept {
@@ -829,10 +823,13 @@ void appendOutlineString(MROutlineSnapshot &snapshot, const std::string &text, s
 	snapshot.textPool.append(text.data(), length);
 }
 
-bool acceptedKeyExists(const std::vector<MROutlineAcceptedKey> &keys, std::size_t line, MROutlineKind kind, const std::string &name) {
+// Both producers visit spans in start-line order. Only ties can repeat a key.
+bool acceptOutlineKey(std::vector<MROutlineAcceptedKey> &keys, std::size_t line, MROutlineKind kind, const std::string &name) {
+	if (!keys.empty() && keys.back().line != line) keys.clear();
 	for (const MROutlineAcceptedKey &key : keys)
-		if (key.line == line && key.kind == kind && key.name == name) return true;
-	return false;
+		if (key.kind == kind && key.name == name) return false;
+	keys.push_back({line, kind, name});
+	return true;
 }
 
 const char *outlineKindName(MROutlineKind kind) noexcept {
@@ -889,8 +886,7 @@ std::string mrBuildOutlineTrainingAsciiForFoldSpans(const std::vector<std::strin
 			if (span.endLine < lineTexts.size()) endTrimmed = outlineTrimView(lineTexts[span.endLine]);
 			const std::string name = outlineDisplayName(language, trimmed, endTrimmed, kind);
 			if (name == "(unnamed)") continue;
-			if (acceptedKeyExists(acceptedKeys, span.startLine, kind, name)) continue;
-			acceptedKeys.push_back({span.startLine, kind, name});
+			if (!acceptOutlineKey(acceptedKeys, span.startLine, kind, name)) continue;
 			++count;
 			char prefix[96];
 			std::snprintf(prefix, sizeof(prefix), "%6zu  %-9s  %-10s  ", span.startLine + 1, outlineKindName(kind), confidence == mrocHeuristic ? "heuristic" : "structural");
@@ -916,7 +912,7 @@ bool mrBuildFoldOutlineSnapshotFromFoldState(MRSyntaxLanguage language, std::siz
                                              const MROutlineRequest &request, MROutlineSnapshot &snapshot, const std::atomic_bool *cancelFlag) {
 	std::vector<std::uint32_t> levelLast;
 	std::vector<std::uint32_t> lastChild;
-	std::set<MROutlineAcceptedKey> acceptedKeys;
+	std::vector<MROutlineAcceptedKey> acceptedKeys;
 	std::vector<const MRFoldSpan *> orderedSpans;
 
 	snapshot.documentId = documentId;
@@ -938,6 +934,24 @@ bool mrBuildFoldOutlineSnapshotFromFoldState(MRSyntaxLanguage language, std::siz
 		// Pointers into the same input vector preserve the original order of ties.
 		return lhs < rhs;
 	});
+
+	// Use a nearer known position only within an exact checkpoint interval.
+	// Partial indexes may interpolate. Edited documents already have direct lookups.
+	const std::size_t exactLines = readSnapshot.exactLineCountKnown() && readSnapshot.pieceCount() == 1 ? readSnapshot.lineCount() : 0;
+	constexpr std::size_t stride = mr::editor::lineindex::kLazyLineIndexStride;
+	MROutlinePosition start, end;
+	auto lineOffset = [&](std::size_t line, MROutlinePosition &cursor) {
+		if (line >= exactLines) return readSnapshot.lineStartByIndex(line);
+		if (line < cursor.line || line / stride != cursor.line / stride) {
+			cursor.offset = readSnapshot.lineStartByIndex(line);
+			cursor.line = line;
+		}
+		while (cursor.line < line) {
+			cursor.offset = readSnapshot.nextLine(cursor.offset);
+			++cursor.line;
+		}
+		return cursor.offset;
+	};
 	for (const MRFoldSpan *orderedSpan : orderedSpans) {
 		const MRFoldSpan &span = *orderedSpan;
 		if (outlineBuildCancelled(cancelFlag)) return false;
@@ -959,9 +973,10 @@ bool mrBuildFoldOutlineSnapshotFromFoldState(MRSyntaxLanguage language, std::siz
 
 		const std::string name = outlineDisplayName(language, trimmed, endTrimmed, kind);
 		if (name == "(unnamed)") continue;
-		if (!acceptedKeys.insert(MROutlineAcceptedKey{span.startLine, kind, name}).second) continue;
-		const std::size_t startOffset = readSnapshot.lineStartByIndex(span.startLine);
-		const std::size_t endOffset = readSnapshot.lineEnd(readSnapshot.lineStartByIndex(span.endLine));
+		if (!acceptOutlineKey(acceptedKeys, span.startLine, kind, name)) continue;
+		const std::size_t startOffset = lineOffset(span.startLine, start);
+		if (end.line < start.line || end.line > span.endLine) end = start;
+		const std::size_t endOffset = readSnapshot.lineEnd(lineOffset(span.endLine, end));
 		const std::size_t nameColumn = std::min(outlineLeadingIndentBytes(lineText), lineText.size());
 		const std::size_t nameOffset = readSnapshot.clampOffset(startOffset + nameColumn);
 		MROutlineNode node;

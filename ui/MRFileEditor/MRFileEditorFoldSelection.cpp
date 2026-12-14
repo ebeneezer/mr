@@ -3,7 +3,7 @@
 
 namespace mr::editor::fold {
 
-MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::string_view line, const std::vector<std::string> &recentLines,
+MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::string_view line, const std::deque<std::string> &recentLines,
     const std::vector<MRFoldOpenBlockState> &openBlocks, std::size_t lineIndex) {
 	MRFoldSelectionLine result;
 	result.startLine = lineIndex;

@@ -2,6 +2,7 @@
 #include "../MREditWindow.hpp"
 
 #include <cctype>
+#include <charconv>
 #include <chrono>
 #include <cstring>
 #include <ctime>
@@ -677,7 +678,8 @@ void MRFileEditor::draw() {
 		}
 		const bool drawEofMarker = editSettings.showEofMarker && isDocumentLine && currentLinePtr == mBufferModel.length() &&
 		                           (!exactLineCountKnown || mBufferModel.lineStartByIndex(currentLineIndex) == currentLinePtr);
-		formatSyntaxLine(colors, buffer, currentLinePtr, currentLineIndex, *syntaxLine, delta.x, textWidth, viewport.textLeft, isDocumentLine, drawEofMarker, drawEofMarker && editSettings.showEofMarkerEmoji);
+		const std::size_t nextLinePtr = formatSyntaxLine(colors, buffer, currentLinePtr, currentLineIndex, *syntaxLine, delta.x, textWidth, viewport.textLeft,
+		                                                isDocumentLine, drawEofMarker, drawEofMarker && editSettings.showEofMarkerEmoji);
 		if (mBlockDragPreview != nullptr) drawBlockDragPreview(buffer, currentLineIndex, viewport.textLeft, textWidth);
 		writeBuf(0, y + viewport.topInset, size.x, 1, buffer);
 		const MRFoldSpan *closedFold = foldedView ? mFoldState.effectiveClosedFoldStartingAt(lineIndex) : nullptr;
@@ -685,7 +687,7 @@ void MRFileEditor::draw() {
 			lineIndex = closedFold->endLine + 1;
 			linePtr = lineStartForIndex(lineIndex);
 		} else {
-			if (isDocumentLine && linePtr < mBufferModel.length()) linePtr = mBufferModel.nextLine(linePtr);
+			if (isDocumentLine) linePtr = nextLinePtr;
 			++lineIndex;
 		}
 	}
@@ -696,20 +698,18 @@ void MRFileEditor::draw() {
 void MRFileEditor::drawLineNumberGutter(const DrawColors &colors, TDrawBuffer &b, std::size_t lineNumber, bool showNumber, int drawX, int width, bool zeroFill, std::size_t) {
 	TColorAttr color = static_cast<TColorAttr>(getColor(0x0606));
 	TColorAttr configured;
-	char numberBuffer[32];
-	int digits = std::max(1, width);
-	int numberX = drawX;
-	int numberWidth = width;
-
 	if (width <= 0) return;
 	if (mFileCompareGuttersConfigured && colors.lookup(kMrPaletteFileCompareLineNumbers, configured)) color = configured;
 	b.moveChar(static_cast<ushort>(drawX), ' ', color, static_cast<ushort>(width));
 	if (!showNumber) return;
-	digits = std::max(1, numberWidth);
-	if (zeroFill) std::snprintf(numberBuffer, sizeof(numberBuffer), "%0*lu", digits, static_cast<unsigned long>(lineNumber));
-	else
-		std::snprintf(numberBuffer, sizeof(numberBuffer), "%*lu", digits, static_cast<unsigned long>(lineNumber));
-	b.moveStr(static_cast<ushort>(numberX), numberBuffer, color, static_cast<ushort>(numberWidth));
+	char digits[32];
+	const auto number = std::to_chars(digits, digits + sizeof(digits), lineNumber);
+	const int length = static_cast<int>(number.ptr - digits);
+	const int padding = std::max(0, width - length);
+	const int available = std::min(width, static_cast<int>(sizeof(digits) - 1));
+	if (zeroFill && padding > 0) b.moveChar(static_cast<ushort>(drawX), '0', color, static_cast<ushort>(std::min(padding, available)));
+	if (padding < available)
+		b.moveStr(static_cast<ushort>(drawX + padding), TStringView(digits, length), color, static_cast<ushort>(available - padding));
 }
 
 void MRFileEditor::drawFileCompareGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineIndex) {

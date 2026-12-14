@@ -3,9 +3,11 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <string_view>
+#include <utility>
 
 namespace mr::editor::fold {
 
@@ -56,8 +58,8 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 	std::string previousUpperLine = inputState.previousUpperLine;
 	std::string previousPreviousLineText = inputState.previousPreviousLineText;
 	std::string previousPreviousUpperLine = inputState.previousPreviousUpperLine;
-	const std::vector<std::string> inputRecentLineTexts = inputState.recentLineTexts;
-	std::vector<std::string> recentLineTexts = inputRecentLineTexts;
+	const std::vector<std::string> &inputRecentLineTexts = inputState.recentLineTexts;
+	std::deque<std::string> recentLineTexts(inputRecentLineTexts.begin(), inputRecentLineTexts.end());
 	MRSyntaxLineState syntaxState = inputState.syntaxState;
 	std::string structuralLineText;
 	enum : int {
@@ -81,13 +83,9 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 	                     int languageBlockKind = kLanguageBlockNone, std::size_t startLine = std::numeric_limits<std::size_t>::max(),
 	                     bool siblingContinuation = false, std::string_view xmlTagName = std::string_view()) {
 		MRFoldOpenBlock block;
-		unsigned short visibleLevel = 0;
-
-		for ([[maybe_unused]] const MRFoldOpenBlock &existingBlock : openBlocks)
-			++visibleLevel;
 		block.startLine = startLine == std::numeric_limits<std::size_t>::max() ? currentLineIndex : startLine;
 		block.indent = indent;
-		block.level = visibleLevel;
+		block.level = static_cast<unsigned short>(openBlocks.size());
 		block.sourceKind = sourceKind;
 		block.closer = closer;
 		block.marker = marker;
@@ -97,7 +95,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		block.siblingContinuation = siblingContinuation;
 		block.lastContentLine = block.startLine;
 		block.xmlTagName.assign(xmlTagName.begin(), xmlTagName.end());
-		openBlocks.push_back(block);
+		openBlocks.push_back(std::move(block));
 	};
 
 	auto recentText = [&](std::size_t localLineIndex, std::size_t distance) noexcept -> const std::string * {
@@ -111,7 +109,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 	};
 	auto rememberRecentLine = [&](const std::string &lineText) {
 		static constexpr std::size_t kFoldRecentLineLimit = 80;
-		if (recentLineTexts.size() == kFoldRecentLineLimit) recentLineTexts.erase(recentLineTexts.begin());
+		if (recentLineTexts.size() == kFoldRecentLineLimit) recentLineTexts.pop_front();
 		recentLineTexts.push_back(lineText);
 	};
 
@@ -253,11 +251,16 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		    language == MRSyntaxLanguage::Pascal || language == MRSyntaxLanguage::Basic || language == MRSyntaxLanguage::Perl) {
 			MRSyntaxLineResult syntaxLine = tmrHighlightTextLine(language, lineText, syntaxState);
 
-			structuralLineText.assign(lineText);
+			bool masked = false;
 			for (const MRSyntaxTokenRun &run : syntaxLine.tokenRuns) {
 				const bool masksStructure = run.token == MRSyntaxToken::String || run.token == MRSyntaxToken::Comment ||
 				                            (language == MRSyntaxLanguage::Zsh && run.token == MRSyntaxToken::Directive);
 				if (!masksStructure) continue;
+				if (!masked) {
+					structuralLineText.assign(lineText);
+					structuralLine = structuralLineText;
+					masked = true;
+				}
 				const std::size_t start = std::min<std::size_t>(run.column, structuralLineText.size());
 				const std::size_t end = std::min<std::size_t>(start + run.length, structuralLineText.size());
 
@@ -265,24 +268,23 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 				if (run.token == MRSyntaxToken::String && start < end) structuralLineText[start] = '0';
 			}
 			syntaxState = syntaxLine.stateOut;
-			structuralLine = structuralLineText;
 		}
 		const std::string_view trimmed = trimView(structuralLine);
 		const std::string_view previousTrimmed = trimView(previousLineText);
 		const std::string_view previousPreviousTrimmed = trimView(previousPreviousLineText);
 		const std::size_t currentIndent = leadingIndentBytes(lineText);
 		const bool nonEmpty = !trimmed.empty();
-		const std::string upperLine = upperAscii(std::string(trimmed));
+		std::string upperLine = upperAscii(std::string(trimmed));
 		if (language == MRSyntaxLanguage::Latex && !openBlocks.empty() && openBlocks.back().languageBlockKind == kLatexEnvironmentBlock &&
 		    isLatexRawTextEnvironment(openBlocks.back().xmlTagName)) {
 			if (latexLineContainsEnvironmentEnd(lineText, openBlocks.back().xmlTagName)) {
 				appendVisibleSpan(openBlocks.back(), lineIndex);
 				openBlocks.pop_back();
 			}
-			previousPreviousLineText = previousLineText;
-			previousPreviousUpperLine = previousUpperLine;
+			previousPreviousLineText.swap(previousLineText);
+			previousPreviousUpperLine.swap(previousUpperLine);
 			previousLineText = lineText;
-			previousUpperLine = upperLine;
+			previousUpperLine = std::move(upperLine);
 			rememberRecentLine(lineText);
 			continue;
 		}
@@ -351,7 +353,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		}();
 		const std::size_t recentSwiftLeadLine = [&]() noexcept -> std::size_t {
 			if (language != MRSyntaxLanguage::Swift || currentLast == std::string_view::npos || trimmed[currentLast] != '{') return currentLineIndex;
-			const std::string_view beforeBraceUpper = trimView(upperLine.substr(0, currentLast));
+			const std::string_view beforeBraceUpper = trimView(std::string_view(upperLine).substr(0, currentLast));
 			const std::string_view normalizedBeforeBraceUpper = normalizeSwiftStructuralLeadText(beforeBraceUpper);
 			if (trimmed != "{" && !normalizedBeforeBraceUpper.empty() && !isSwiftStructuralLeadLine(normalizedBeforeBraceUpper) &&
 			    beforeBraceUpper.find(')') == std::string_view::npos && beforeBraceUpper.find(']') == std::string_view::npos)
@@ -360,7 +362,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		}();
 		const std::size_t recentRustLeadLine = [&]() noexcept -> std::size_t {
 			if (language != MRSyntaxLanguage::Rust || currentLast == std::string_view::npos || trimmed[currentLast] != '{') return currentLineIndex;
-			const std::string_view beforeBraceUpper = trimView(upperLine.substr(0, currentLast));
+			const std::string_view beforeBraceUpper = trimView(std::string_view(upperLine).substr(0, currentLast));
 			const std::string_view normalizedBeforeBraceUpper = normalizeRustStructuralLeadText(beforeBraceUpper);
 			if (trimmed != "{" && !normalizedBeforeBraceUpper.empty() && !isRustStructuralLeadLine(normalizedBeforeBraceUpper) && beforeBraceUpper.find(')') == std::string_view::npos &&
 			    beforeBraceUpper.find(']') == std::string_view::npos && beforeBraceUpper.find('>') == std::string_view::npos)
@@ -369,7 +371,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 			}();
 			const std::size_t recentGoLeadLine = [&]() noexcept -> std::size_t {
 				if (language != MRSyntaxLanguage::Go || currentLast == std::string_view::npos || trimmed[currentLast] != '{') return currentLineIndex;
-				const std::string_view beforeBraceUpper = trimView(upperLine.substr(0, currentLast));
+				const std::string_view beforeBraceUpper = trimView(std::string_view(upperLine).substr(0, currentLast));
 				const std::string_view normalizedBeforeBraceUpper = normalizeGoStructuralLeadText(beforeBraceUpper);
 				if (trimmed != "{" && !normalizedBeforeBraceUpper.empty() && !isGoStructuralLeadLine(normalizedBeforeBraceUpper) && beforeBraceUpper.find(')') == std::string_view::npos &&
 				    beforeBraceUpper.find(']') == std::string_view::npos)
@@ -378,7 +380,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 			}();
 			const std::size_t recentKotlinLeadLine = [&]() noexcept -> std::size_t {
 				if (language != MRSyntaxLanguage::Kotlin || currentLast == std::string_view::npos || trimmed[currentLast] != '{') return currentLineIndex;
-				const std::string_view beforeBraceUpper = trimView(upperLine.substr(0, currentLast));
+				const std::string_view beforeBraceUpper = trimView(std::string_view(upperLine).substr(0, currentLast));
 				const std::string_view normalizedBeforeBraceUpper = normalizeKotlinStructuralLeadText(beforeBraceUpper);
 				if (trimmed != "{" && !normalizedBeforeBraceUpper.empty() && !isKotlinStructuralLeadLine(normalizedBeforeBraceUpper) &&
 				    beforeBraceUpper.find(')') == std::string_view::npos && beforeBraceUpper.find(']') == std::string_view::npos)
@@ -387,7 +389,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 			}();
 			const std::size_t recentCSharpLeadLine = [&]() noexcept -> std::size_t {
 				if (language != MRSyntaxLanguage::CSharp || currentLast == std::string_view::npos || trimmed[currentLast] != '{') return currentLineIndex;
-				const std::string_view beforeBraceUpper = trimView(upperLine.substr(0, currentLast));
+				const std::string_view beforeBraceUpper = trimView(std::string_view(upperLine).substr(0, currentLast));
 				const std::string_view normalizedBeforeBraceUpper = normalizeCSharpStructuralLeadText(beforeBraceUpper);
 				if (trimmed != "{" && !normalizedBeforeBraceUpper.empty() && !isCSharpStructuralLeadLine(normalizedBeforeBraceUpper) &&
 				    beforeBraceUpper.find(')') == std::string_view::npos && beforeBraceUpper.find(']') == std::string_view::npos)
@@ -863,20 +865,19 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		if (!selection.opensArm && !selection.opensSelection && blocksBeforeOpen == openBlocks.size() && !openBlocks.empty() &&
 		    openBlocks.back().languageBlockKind == kSelectionArm && !trimmed.empty() && trimmed.back() == '{')
 			openBlock(MRFoldSourceKind::Delimiter, currentIndent, '}');
-		previousPreviousLineText = previousLineText;
-		previousPreviousUpperLine = previousUpperLine;
+		previousPreviousLineText.swap(previousLineText);
+		previousPreviousUpperLine.swap(previousUpperLine);
 		previousLineText.assign(structuralLine.begin(), structuralLine.end());
-		previousUpperLine = upperLine;
+		previousUpperLine = std::move(upperLine);
 		rememberRecentLine(previousLineText);
 	}
 
-	output.stateOut.openBlocks = openBlocks;
 	output.stateOut.syntaxState = syntaxState;
-	output.stateOut.previousLineText = previousLineText;
-	output.stateOut.previousUpperLine = previousUpperLine;
-	output.stateOut.previousPreviousLineText = previousPreviousLineText;
-	output.stateOut.previousPreviousUpperLine = previousPreviousUpperLine;
-	output.stateOut.recentLineTexts = recentLineTexts;
+	output.stateOut.previousLineText = std::move(previousLineText);
+	output.stateOut.previousUpperLine = std::move(previousUpperLine);
+	output.stateOut.previousPreviousLineText = std::move(previousPreviousLineText);
+	output.stateOut.previousPreviousUpperLine = std::move(previousPreviousUpperLine);
+	output.stateOut.recentLineTexts.assign(std::make_move_iterator(recentLineTexts.begin()), std::make_move_iterator(recentLineTexts.end()));
 	if (finalizeAtDocumentEnd) {
 		const std::size_t finalLine = baseLineIndex + processedLineCount - 1;
 		for (const MRFoldOpenBlock &block : openBlocks)
@@ -891,6 +892,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 			else
 				appendVisibleSpan(block, finalLine);
 	}
+	output.stateOut.openBlocks = std::move(openBlocks);
 	return output;
 }
 } // namespace mr::editor::fold

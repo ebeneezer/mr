@@ -209,8 +209,12 @@ bool MRFileEditor::adoptReadySyntaxPackets(bool &tokensChanged) {
 
 			for (const mr::coprocessor::SyntaxWarmCheckpoint &checkpoint : packet.checkpoints)
 				rememberSyntaxCheckpoint(checkpoint.lineStart, checkpoint.lineIndex, checkpoint.stateIn);
-			for (mr::coprocessor::SyntaxWarmLine &line : packet.lines)
-				mSyntaxState.tokenCache()[line.lineStart] = MRSyntaxCacheEntry(line.stateIn, std::move(line.syntaxLine));
+			auto &cache = mSyntaxState.tokenCache();
+			auto hint = cache.end();
+			for (mr::coprocessor::SyntaxWarmLine &line : packet.lines) {
+				hint = cache.insert_or_assign(hint, line.lineStart, MRSyntaxCacheEntry(line.stateIn, std::move(line.syntaxLine)));
+				++hint;
+			}
 			if (packet.materializedEndLine > packet.materializedStartLine) {
 				rememberSyntaxWarmedLineRange(packet.materializedStartLine, packet.materializedEndLine);
 				tokensChanged = true;

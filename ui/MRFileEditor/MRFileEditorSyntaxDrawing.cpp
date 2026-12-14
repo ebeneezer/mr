@@ -80,7 +80,7 @@ TColorAttr MRFileEditor::DrawColors::tokenColor(MRSyntaxToken token, TAttrPair p
 	}
 }
 
-void MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, std::size_t lineStart, std::size_t lineIndex, const MRSyntaxLineResult &syntaxLine, int hScroll, int width, int drawX, bool isDocumentLine, bool drawEofMarker, bool drawEofMarkerAsEmoji) {
+std::size_t MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, std::size_t lineStart, std::size_t lineIndex, const MRSyntaxLineResult &syntaxLine, int hScroll, int width, int drawX, bool isDocumentLine, bool drawEofMarker, bool drawEofMarkerAsEmoji) {
 	TAttrPair basePair = getColor(0x0201);
 	TAttrPair changedPair = getColor(0x0505);
 	const TColorAttr selectedColor = static_cast<TColorAttr>(basePair >> 8);
@@ -135,12 +135,24 @@ void MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, st
 			}
 		}
 		if (drawEofMarker) drawEofMarkerGlyph(colors, b, hScroll, width, drawX, basePair, drawEofMarkerAsEmoji);
-		return;
+		return lineStart;
 	}
-	std::string lineText = mBufferModel.lineText(lineStart);
-	TStringView line(lineText.data(), lineText.size());
-	selection = mBufferModel.selection().range();
 	lineEnd = mBufferModel.nextLine(lineStart);
+	// A single piece can be borrowed for this draw call. Keep the assembled
+	// line for fragmented documents and provisional offsets inside a line.
+	std::string lineText;
+	TStringView line;
+	const auto chunk = mBufferModel.document().pieceChunk(0);
+	if (chunk.data != nullptr && chunk.length == documentLength && lineStart < lineEnd && mBufferModel.lineStart(lineStart) == lineStart) {
+		std::size_t end = lineEnd;
+		if (chunk.data[end - 1] == '\n') --end;
+		if (end > lineStart && chunk.data[end - 1] == '\r') --end;
+		line = TStringView(chunk.data + lineStart, end - lineStart);
+	} else {
+		lineText = mBufferModel.lineText(lineStart);
+		line = TStringView(lineText.data(), lineText.size());
+	}
+	selection = mBufferModel.selection().range();
 	cursorPos = mBufferModel.cursor();
 	overlayActive = mBlockOverlayActive;
 	if (overlayActive) {
@@ -203,7 +215,11 @@ void MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, st
 	while (bytePos < line.size() && x < width) {
 		std::size_t next = bytePos;
 		std::size_t charWidth = 0;
-		if (!nextDisplayChar(line, next, charWidth, visual, settings)) break;
+		const bool asciiCell = line[bytePos] >= ' ' && line[bytePos] <= '~';
+		if (asciiCell) {
+			++next;
+			charWidth = 1;
+		} else if (!nextDisplayChar(line, next, charWidth, visual, settings)) break;
 
 		int nextVisual = visual + static_cast<int>(charWidth);
 		if (nextVisual > hScroll) {
@@ -298,7 +314,9 @@ void MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, st
 			if (!selected) unselectedColor = color;
 			visibleWidth = nextVisual - std::max(visual, hScroll);
 
-			if (line[bytePos] == '\t' && overlayActive && overlayMode == 2 && overlayLine1 <= lineIndex && lineIndex <= overlayLine2 && charWidth > 1 && visibleWidth > 0) {
+			if (asciiCell)
+				b.moveChar(static_cast<ushort>(drawX + x), line[bytePos], color, 1);
+			else if (line[bytePos] == '\t' && overlayActive && overlayMode == 2 && overlayLine1 <= lineIndex && lineIndex <= overlayLine2 && charWidth > 1 && visibleWidth > 0) {
 				const int visibleStart = std::max(visual, hScroll);
 				const int visibleEnd = nextVisual;
 				int drawColumn = drawX + x;
@@ -374,6 +392,7 @@ void MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, st
 			b.moveChar(static_cast<ushort>(drawX + x), ' ', color, static_cast<ushort>(width - x));
 	}
 	if (drawEofMarker) drawEofMarkerGlyph(colors, b, hScroll, width, drawX, basePair, drawEofMarkerAsEmoji);
+	return lineEnd;
 }
 
 void MRFileEditor::drawEofMarkerGlyph(const DrawColors &colors, TDrawBuffer &b, int hScroll, int width, int drawX, TAttrPair basePair, bool drawEmoji) {

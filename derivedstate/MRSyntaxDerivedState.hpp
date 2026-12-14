@@ -58,7 +58,6 @@ class MRSyntaxDerivedState {
 	void rememberValidRange(std::size_t startLine, std::size_t endLine) noexcept;
 	void invalidateValidRangesFrom(std::size_t lineIndex) noexcept;
 	bool validRangeCovered(std::size_t startLine, std::size_t endLine) const noexcept;
-	static void normalizeRanges(std::vector<LineRange> &ranges);
 
 	std::map<std::size_t, MRSyntaxCacheEntry> mTokenCache;
 	std::map<std::size_t, MRSyntaxCheckpointEntry> mCheckpoints;

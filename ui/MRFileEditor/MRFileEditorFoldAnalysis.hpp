@@ -2,6 +2,7 @@
 
 #include "MRFoldWarmupPayload.hpp"
 
+#include <deque>
 #include <map>
 #include <string>
 #include <string_view>
@@ -62,7 +63,7 @@ struct MRFoldSelectionLine {
 	std::size_t startLine = 0;
 };
 
-MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::string_view line, const std::vector<std::string> &recentLines,
+MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::string_view line, const std::deque<std::string> &recentLines,
 	const std::vector<MRFoldOpenBlockState> &openBlocks, std::size_t lineIndex);
 
 bool isIndentWhitespace(char ch) noexcept;

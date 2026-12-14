@@ -513,6 +513,19 @@ std::size_t MRFoldingDerivedState::visibleLineForDocumentLine(std::size_t docume
 std::size_t MRFoldingDerivedState::documentLineForVisibleLine(std::size_t visibleLine, std::size_t totalLines) const noexcept {
 	if (totalLines == 0) return 0;
 	if (!hasEffectiveClosedFolds()) return std::min(visibleLine, totalLines - 1);
+	if (!mDocumentFoldLevelActive) {
+		// Explicit closed spans are sorted and disjoint. Each visible header
+		// skips its hidden rows exactly once, including nested folds.
+		std::size_t line = std::min(visibleLine, totalLines - 1);
+		for (const MRFoldSpan &span : mEffectiveClosedFoldSpans) {
+			if (span.startLine >= line) break;
+			if (span.endLine <= span.startLine) continue;
+			const std::size_t hidden = span.endLine - span.startLine;
+			if (hidden >= totalLines - line) return totalLines - 1;
+			line += hidden;
+		}
+		return line;
+	}
 	std::size_t left = 0;
 	std::size_t right = totalLines;
 	while (left < right) {

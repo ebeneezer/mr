@@ -1100,7 +1100,7 @@ ui/MRBentoHexEditor/panes/MRHexPaneProjection.o: ui/MRBentoHexEditor/panes/MRHex
 ui/MRBentoHexEditor/panes/MRHexPaneView.o: ui/MRBentoHexEditor/panes/MRHexPaneView.cpp ui/MRBentoHexEditor/panes/MRHexPaneView.hpp ui/MRBentoHexEditor/panes/MRHexPaneProjection.hpp ui/MRBentoHexEditor/MRBentoHexEditor.hpp ui/MRBentoBox/MRBentoBox.hpp
 ui/widgets/MRColumnListView.o: ui/widgets/MRColumnListView.cpp ui/widgets/MRColumnListView.hpp config/settings/MRSettingsRuntime.hpp
 ui/widgets/MRDropList.o: ui/widgets/MRDropList.cpp ui/widgets/MRDropList.hpp ui/widgets/MRColumnListView.hpp dialogs/setup/MRSetupCommon.hpp
-outline/MROutlineFoldProducer.o: outline/MROutlineFoldProducer.cpp outline/MROutlineFoldProducer.hpp outline/MROutlineModel.hpp derivedstate/MRFoldingDerivedState.hpp ui/MRSyntax.hpp ui/MRSyntaxBasic.hpp ui/MRTextBufferModel.hpp app/utils/MRStringUtils.hpp
+outline/MROutlineFoldProducer.o: outline/MROutlineFoldProducer.cpp piecetable/MRTextDocumentLineIndex.hpp outline/MROutlineFoldProducer.hpp outline/MROutlineModel.hpp derivedstate/MRFoldingDerivedState.hpp ui/MRSyntax.hpp ui/MRSyntaxBasic.hpp ui/MRTextBufferModel.hpp app/utils/MRStringUtils.hpp
 ui/MRWindowSupport.o: ui/MRWindowSupport.cpp ui/MRWindowSupport.hpp app/MRPrivilegedFileBroker.hpp config/settings/MRSettingsRuntime.hpp app/commands/MRWindowCommands.hpp ui/MREditWindow.hpp
 ui/MRSyntax.o: ui/MRSyntax.cpp ui/MRSyntax.hpp
 ui/syntax/MRSyntaxTokenRuns.o: ui/syntax/MRSyntaxTokenRuns.cpp ui/MRSyntax.hpp

@@ -2,9 +2,11 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <climits>
 #include <limits>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -15,14 +17,38 @@ int tabDisplayWidth(const MREditSetupSettings &settings, int visualColumn) noexc
 	return std::max(1, targetColumn - currentColumn);
 }
 
-bool nextDisplayChar(TStringView text, std::size_t &index, std::size_t &width, int visualColumn, const MREditSetupSettings &settings) noexcept {
-	if (index >= text.size()) return false;
-	if (text[index] == '\t') {
-		++index;
-		width = static_cast<std::size_t>(tabDisplayWidth(settings, visualColumn));
-		return true;
+std::uint64_t miniMapLineBits(std::string_view line, int dotCols, int viewportWidth, const MREditSetupSettings &settings) noexcept {
+	const TStringView text(line.data(), line.size());
+	std::uint64_t bits = 0;
+	std::size_t index = 0;
+	int column = 0;
+	while (index < line.size() && column < viewportWidth) {
+		const unsigned char ch = static_cast<unsigned char>(line[index]);
+		if (ch == '\t') {
+			column += tabDisplayWidth(settings, column);
+			++index;
+			continue;
+		}
+
+		const int start = column;
+		if (ch > ' ' && ch < 0x7f) {
+			// Consecutive printable ASCII cells cover one continuous dot range.
+			do {
+				++index;
+				++column;
+			} while (index < line.size() && column < viewportWidth && line[index] > ' ' && line[index] < 0x7f);
+		} else {
+			std::size_t width = 0;
+			if (!TText::next(text, index, width)) break;
+			column += static_cast<int>(width);
+			if (std::isspace(ch)) continue;
+		}
+		const int first = static_cast<int>(static_cast<long long>(start) * dotCols / viewportWidth);
+		if (first >= 64) break;
+		const int last = std::min(63, static_cast<int>((static_cast<long long>(column) * dotCols - 1) / viewportWidth));
+		if (last >= first) bits |= (~std::uint64_t(0) << first) & (~std::uint64_t(0) >> (63 - last));
 	}
-	return TText::next(text, index, width);
+	return bits;
 }
 
 std::string utf8FromCodepoint(std::uint32_t codepoint) {
@@ -919,9 +945,6 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 			    [snapshot, settings, generationId, generationRowCount, bodyWidth, viewportWidth, useBraille, totalLines, topLine, provisionalTopOffset, packetRowStart, packetRowEnd,
 			     packetLineStart, packetLineEnd, windowStartLine, windowLineCount](const mr::coprocessor::TaskInfo &info) {
 				    mr::coprocessor::Result packetResult;
-				    struct MiniMapLineSample {
-					    std::uint64_t dotColumnBits = 0;
-				    };
 				    packetResult.task = info;
 				    if (info.cancelRequested()) {
 					    packetResult.status = mr::coprocessor::TaskStatus::Cancelled;
@@ -930,7 +953,12 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 				    const int packetRows = packetRowEnd - packetRowStart;
 				    const int dotCols = useBraille ? std::max(1, bodyWidth * 2) : std::max(1, bodyWidth);
 				    const std::size_t packetLineCount = packetLineEnd - packetLineStart;
-				    std::vector<std::string> lineTexts = buildViewportAnchoredLineTexts(snapshot, packetLineStart, packetLineCount, topLine, provisionalTopOffset);
+				    std::optional<mr::editor::SnapshotLineReader> reader;
+				    std::vector<std::string> lineTexts;
+				    if (!provisionalTopOffset && snapshot.exactLineCountKnown() && packetLineEnd <= snapshot.lineCount())
+					    reader.emplace(snapshot, packetLineStart);
+				    else
+					    lineTexts = buildViewportAnchoredLineTexts(snapshot, packetLineStart, packetLineCount, topLine, provisionalTopOffset);
 				    std::vector<unsigned char> rowPatterns(static_cast<std::size_t>(packetRows) * static_cast<std::size_t>(bodyWidth), 0);
 				    std::vector<std::size_t> rowLineStarts(static_cast<std::size_t>(packetRows), packetLineEnd);
 				    std::vector<std::size_t> rowLineEnds(static_cast<std::size_t>(packetRows), packetLineEnd);
@@ -945,27 +973,12 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 					    rowLineStarts[static_cast<std::size_t>(localRow)] = std::min(totalLines, windowStartLine + rowSampleStart);
 					    rowLineEnds[static_cast<std::size_t>(localRow)] =
 					        std::min(totalLines, windowStartLine + std::min(windowLineCount, rowSampleStart + rowSampleCount));
-					    MiniMapLineSample samples[4];
+					    std::uint64_t samples[4] = {};
 					    for (std::size_t py = 0; py < rowSampleCount; ++py) {
 						    const std::size_t lineIndex = windowStartLine + rowSampleStart + py;
 						    if (lineIndex < packetLineStart || lineIndex >= packetLineEnd) continue;
-						    const std::string &lineText = lineTexts[lineIndex - packetLineStart];
-						    std::size_t textIndex = 0;
-						    int visualColumn = 0;
-						    while (textIndex < lineText.size()) {
-							    const std::size_t current = textIndex;
-							    std::size_t next = textIndex;
-							    std::size_t width = 0;
-							    if (!nextDisplayChar(TStringView(lineText.data(), lineText.size()), next, width, visualColumn, settings)) break;
-							    if (std::isspace(static_cast<unsigned char>(lineText[current])) == 0) {
-								    const int dotStart = static_cast<int>(static_cast<long long>(visualColumn) * dotCols / viewportWidth);
-								    const int dotEnd = static_cast<int>((static_cast<long long>(visualColumn + static_cast<int>(width)) * dotCols - 1) / viewportWidth);
-								    for (int dot = std::max(0, dotStart); dot <= std::min(63, dotEnd); ++dot)
-									    samples[py].dotColumnBits |= 1ULL << dot;
-							    }
-							    visualColumn += static_cast<int>(width);
-							    textIndex = next;
-						    }
+						    const std::string_view line = reader ? reader->next() : std::string_view(lineTexts[lineIndex - packetLineStart]);
+						    samples[py] = miniMapLineBits(line, dotCols, viewportWidth, settings);
 					    }
 					    for (int x = 0; x < bodyWidth; ++x) {
 						    unsigned char pattern = 0;
@@ -974,9 +987,9 @@ MRMiniMapRenderer::Signals MRMiniMapRenderer::scheduleWarmupIfNeeded(const Viewp
 							    for (int py = 0; py < 4; ++py)
 								    for (int px = 0; px < 2; ++px) {
 									    const int dotColumn = x * 2 + px;
-									    if (dotColumn < 64 && (samples[py].dotColumnBits & (1ULL << dotColumn)) != 0) pattern |= dotBits[py][px];
+									    if (dotColumn < 64 && (samples[py] & (1ULL << dotColumn)) != 0) pattern |= dotBits[py][px];
 								    }
-						    } else if (x < 64 && (samples[0].dotColumnBits & (1ULL << x)) != 0)
+						    } else if (x < 64 && (samples[0] & (1ULL << x)) != 0)
 							    pattern = 1;
 						    rowPatterns[static_cast<std::size_t>(localRow) * static_cast<std::size_t>(bodyWidth) + static_cast<std::size_t>(x)] = pattern;
 					    }

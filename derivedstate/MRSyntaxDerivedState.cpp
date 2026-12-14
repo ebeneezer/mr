@@ -72,45 +72,44 @@ const std::vector<MRSyntaxDerivedState::LineRange> &MRSyntaxDerivedState::validR
 
 void MRSyntaxDerivedState::rememberValidRange(std::size_t startLine, std::size_t endLine) noexcept {
 	if (endLine <= startLine) return;
-	mValidRanges.push_back(std::make_pair(startLine, endLine));
-	normalizeRanges(mValidRanges);
+	// Half-open ranges stay ordered, disjoint and non-adjacent.
+	if (mValidRanges.empty() || mValidRanges.back().second < startLine) {
+		mValidRanges.emplace_back(startLine, endLine);
+		return;
+	}
+	if (mValidRanges.back().first <= startLine) {
+		mValidRanges.back().second = std::max(mValidRanges.back().second, endLine);
+		return;
+	}
+	auto first = std::lower_bound(mValidRanges.begin(), mValidRanges.end(), startLine,
+	                              [](const LineRange &range, std::size_t line) { return range.second < line; });
+	if (endLine < first->first) {
+		mValidRanges.emplace(first, startLine, endLine);
+		return;
+	}
+	first->first = std::min(first->first, startLine);
+	first->second = std::max(first->second, endLine);
+	auto after = first + 1;
+	while (after != mValidRanges.end() && after->first <= first->second) {
+		first->second = std::max(first->second, after->second);
+		++after;
+	}
+	mValidRanges.erase(first + 1, after);
 }
 
 void MRSyntaxDerivedState::invalidateValidRangesFrom(std::size_t lineIndex) noexcept {
-	std::vector<LineRange> kept;
-
-	kept.reserve(mValidRanges.size());
-	for (const LineRange &range : mValidRanges) {
-		if (range.second <= lineIndex) {
-			kept.push_back(range);
-			continue;
-		}
-		if (range.first < lineIndex) kept.push_back(std::make_pair(range.first, lineIndex));
+	auto first = std::upper_bound(mValidRanges.begin(), mValidRanges.end(), lineIndex,
+	                              [](std::size_t line, const LineRange &range) { return line < range.second; });
+	if (first != mValidRanges.end() && first->first < lineIndex) {
+		first->second = lineIndex;
+		++first;
 	}
-	mValidRanges.swap(kept);
+	mValidRanges.erase(first, mValidRanges.end());
 }
 
 bool MRSyntaxDerivedState::validRangeCovered(std::size_t startLine, std::size_t endLine) const noexcept {
 	if (endLine <= startLine) return true;
-	std::size_t coveredUntil = startLine;
-
-	for (const LineRange &range : mValidRanges) {
-		if (range.second <= coveredUntil) continue;
-		if (range.first > coveredUntil) return false;
-		coveredUntil = std::max(coveredUntil, range.second);
-		if (coveredUntil >= endLine) return true;
-	}
-	return coveredUntil >= endLine;
-}
-
-void MRSyntaxDerivedState::normalizeRanges(std::vector<LineRange> &ranges) {
-	std::sort(ranges.begin(), ranges.end(), [](const LineRange &a, const LineRange &b) { return a.first < b.first || (a.first == b.first && a.second < b.second); });
-	std::vector<LineRange> merged;
-	for (const LineRange &item : ranges) {
-		if (item.second <= item.first) continue;
-		if (merged.empty() || item.first > merged.back().second) merged.push_back(item);
-		else if (item.second > merged.back().second)
-			merged.back().second = item.second;
-	}
-	ranges.swap(merged);
+	const auto range = std::lower_bound(mValidRanges.begin(), mValidRanges.end(), endLine,
+	                                    [](const LineRange &item, std::size_t end) { return item.second < end; });
+	return range != mValidRanges.end() && range->first <= startLine;
 }

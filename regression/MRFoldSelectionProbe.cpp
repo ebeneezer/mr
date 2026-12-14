@@ -53,6 +53,11 @@ int main() {
 		{"Rust multiline struct pattern", MRSyntaxLanguage::Rust, "match x {\n Foo {\n  field,\n } => {\n  f(field)\n }\n _ => {\n  g()\n }\n}", {{0, 9, 0, kind}, {1, 5, 1, kind}, {6, 8, 1, kind}}},
 		{"nested Python match", MRSyntaxLanguage::Python, "match x:\n case 1:\n  match y:\n   case 2:\n    f()\n   case _:\n    g()\n case _:\n  h()\nk()", {{0, 8, 0, kind}, {1, 6, 1, kind}, {2, 6, 2, kind}, {3, 4, 3, kind}, {5, 6, 3, kind}, {7, 8, 1, kind}}},
 		{"Bash quoted body", MRSyntaxLanguage::Bash, "case x in\n x)\n  echo \"done\"\n ;;\n *)\n  echo \"other\"\n ;;\nesac", braced},
+		{"C# type header", MRSyntaxLanguage::CSharp, "public class LongClassNameForFoldSelection {\n    int value;\n}", {{0, 2, 0, kind}}},
+		{"Swift type header", MRSyntaxLanguage::Swift, "struct LongStructNameForFoldSelection {\n    var value: Int\n}", {{0, 2, 0, kind}}},
+		{"Go type header", MRSyntaxLanguage::Go, "type LongStructNameForFoldSelection struct {\n    value int\n}", {{0, 2, 0, kind}}},
+		{"Kotlin type header", MRSyntaxLanguage::Kotlin, "class LongClassNameForFoldSelection {\n    val value = 1\n}", {{0, 2, 0, kind}}},
+		{"Rust type header", MRSyntaxLanguage::Rust, "pub struct LongStructNameForFoldSelection {\n    value: u32,\n}", {{0, 2, 0, kind}}},
 		{"incomplete selector", MRSyntaxLanguage::C, "switch(x) {\ncase 1:\n f();", {}},
 
 	};
