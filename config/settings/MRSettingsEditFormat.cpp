@@ -269,19 +269,32 @@ int resolvedEditFormatIndentColumn(const std::string &value, int tabSize, int le
 }
 
 std::string buildEditIndentFill(const MREditSetupSettings &settings, int startColumn, int targetColumn, bool preferTabs) {
-	std::string out;
 	int currentColumn = std::max(1, startColumn);
-	const int safeTargetColumn = std::max(currentColumn, targetColumn);
+	if (targetColumn <= currentColumn) return {};
+	if (!preferTabs) return std::string(static_cast<std::size_t>(targetColumn - currentColumn), ' ');
 
-	while (currentColumn < safeTargetColumn) {
-		const int nextTabColumn = resolvedEditFormatTabDisplayColumn(settings.formatLine, settings.tabSize, settings.leftMargin, settings.rightMargin, currentColumn);
-		if (preferTabs && nextTabColumn <= safeTargetColumn) {
-			out.push_back('\t');
-			currentColumn = nextTabColumn;
-		} else {
-			out.push_back(' ');
-			++currentColumn;
+	int leftMargin = 1;
+	int rightMargin = 1;
+	const std::string ruler = resolvedEditFormatLineValue(settings.formatLine, settings.tabSize, settings.leftMargin, settings.rightMargin, leftMargin, rightMargin);
+	std::string out;
+	while (currentColumn < targetColumn) {
+		// Columns are one-based. Search strictly after the current column.
+		const std::size_t stop = ruler.find('|', static_cast<std::size_t>(currentColumn));
+		if (stop == std::string::npos) {
+			// Beyond the ruler, regular stops are at 1 + n * tabSize.
+			const int size = clampEditFormatTabSize(settings.tabSize);
+			const int last = (targetColumn - 1) / size;
+			const int count = last - (currentColumn - 1) / size;
+			if (count > 0) {
+				out.append(static_cast<std::size_t>(count), '\t');
+				currentColumn = last * size + 1;
+			}
+			break;
 		}
+		if (stop >= static_cast<std::size_t>(targetColumn)) break;
+		out.push_back('\t');
+		currentColumn = static_cast<int>(stop + 1);
 	}
+	out.append(static_cast<std::size_t>(targetColumn - currentColumn), ' ');
 	return out;
 }

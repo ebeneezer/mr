@@ -2,6 +2,8 @@
 #include "MRFileEditor.hpp"
 
 #include <algorithm>
+#include <string_view>
+#include <vector>
 
 bool MRFEBlockOps::shiftCurrentBlockToTab(MRFileEditor &editor, bool indent, std::string *errorText) {
 	if (errorText != nullptr) errorText->clear();
@@ -43,14 +45,27 @@ bool MRFEBlockOps::shiftCurrentLineBlockToTab(MRFileEditor &editor, bool indent,
 	static_cast<void>(effectiveEditSetupSettingsForPath(editor.hasPersistentFileName() ? editor.persistentFileName() : "", settings));
 	const MRTextBufferModel::ReadSnapshot snapshot = editor.readSnapshot();
 	MRTextBufferModel::StagedTransaction transaction(snapshot, indent ? "indent-line-block" : "undent-line-block");
+	struct LineIndent {
+		std::size_t start;
+		std::size_t bytes;
+		int column;
+	};
+	std::vector<LineIndent> prefixes;
+	mr::editor::SnapshotLineReader reader(snapshot, mGeometry.line1);
 	int blockIndentColumn = 0;
-	for (std::size_t lineStart = firstLineStart;; lineStart = snapshot.nextLine(lineStart)) {
-		const std::string lineText = snapshot.lineText(lineStart);
-		if (lineText.find_first_not_of(" \t") != std::string::npos) {
-			const int column = editor.leadingIndentColumnForLine(lineStart);
-			if (blockIndentColumn == 0 || column < blockIndentColumn) blockIndentColumn = column;
-		}
-		if (lineStart == lastLineStart) break;
+	while (reader.offset() <= lastLineStart && reader.offset() < blockEnd) {
+		const std::size_t lineStart = reader.offset();
+		const std::string_view line = reader.next();
+		std::size_t bytes = line.find_first_not_of(' ');
+		if (bytes == std::string_view::npos) continue;
+		const bool hasTab = line[bytes] == '\t';
+		if (hasTab) bytes = line.find_first_not_of(" \t", bytes);
+		if (bytes == std::string_view::npos) continue;
+		// Only tabs require the editor's display-column calculation.
+		const int column = hasTab ? editor.leadingIndentColumnForLine(lineStart) : static_cast<int>(bytes) + 1;
+		if (blockIndentColumn == 0 || column < blockIndentColumn) blockIndentColumn = column;
+		if (!indent && blockIndentColumn == 1) break;
+		prefixes.push_back({lineStart, bytes, column});
 	}
 	int blockTargetColumn = blockIndentColumn;
 	if (blockIndentColumn > 0) {
@@ -69,19 +84,17 @@ bool MRFEBlockOps::shiftCurrentLineBlockToTab(MRFileEditor &editor, bool indent,
 	}
 	const int blockIndentDelta = blockTargetColumn - blockIndentColumn;
 	// Stage prefixes from the bottom so every range still addresses the snapshot.
-	for (std::size_t lineStart = lastLineStart;; lineStart = snapshot.prevLine(lineStart)) {
-		const std::string lineText = snapshot.lineText(lineStart);
-		const std::size_t prefixBytes = lineText.find_first_not_of(" \t");
-		if (prefixBytes != std::string::npos && blockIndentDelta != 0) {
-			const int currentColumn = editor.leadingIndentColumnForLine(lineStart);
-			const int targetColumn = std::max(1, currentColumn + blockIndentDelta);
-			const std::string replacement = buildEditIndentFill(settings, 1, targetColumn, settings.tabExpand);
-			if (lineText.compare(0, prefixBytes, replacement) != 0) {
-				transaction.replace(MRTextBufferModel::Range(lineStart, lineStart + prefixBytes), replacement);
-				blockEnd = blockEnd - prefixBytes + replacement.size();
-			}
+	int previousTarget = 0;
+	std::string replacement;
+	for (auto it = prefixes.rbegin(); blockIndentDelta != 0 && it != prefixes.rend(); ++it) {
+		const int targetColumn = std::max(1, it->column + blockIndentDelta);
+		if (targetColumn != previousTarget) {
+			replacement = buildEditIndentFill(settings, 1, targetColumn, settings.tabExpand);
+			previousTarget = targetColumn;
 		}
-		if (lineStart == firstLineStart) break;
+		if (it->bytes == replacement.size() && snapshot.lineText(it->start).compare(0, it->bytes, replacement) == 0) continue;
+		transaction.replace(MRTextBufferModel::Range(it->start, it->start + it->bytes), replacement);
+		blockEnd = blockEnd - it->bytes + replacement.size();
 	}
 	if (!transaction.empty() && !editor.applyStagedTransaction(transaction, firstLineStart, firstLineStart, firstLineStart, true).applied()) {
 		if (errorText != nullptr) *errorText = indent ? "Unable to indent line block." : "Unable to undent line block.";
