@@ -440,6 +440,75 @@ CommitResult TextDocument::tryApply(const EditTransaction &transaction, std::siz
 	return result;
 }
 
+namespace {
+// Separated edits in descending order address the same bytes in the initial
+// document. Build their pieces in source order without moving the suffix for
+// every edit. A failed check leaves the document ready for sequential replay.
+std::shared_ptr<std::vector<Piece>> separatedReplacementPieces(const TextDocument &document, const std::vector<Piece> &source, const StagedEditTransaction &transaction) {
+	const std::vector<StagedEditOperation> &ops = transaction.operations();
+	const std::string &added = transaction.buffer().text();
+	Offset staged = 0;
+	for (std::size_t i = 0; i < ops.size(); ++i) {
+		const StagedEditOperation &op = ops[i];
+		if (op.kind != EditKind::Replace || op.range.end > document.length() || op.range.start > op.range.end) return {};
+		if (i != 0 && op.range.end >= ops[i - 1].range.start) return {};
+		if (op.range.length() > kLazyLineIndexEraseProbeLimit || (op.range.empty() && op.span.empty())) return {};
+		if (op.span.start != staged || op.span.length > added.size() - staged) return {};
+		staged += op.span.length;
+	}
+	if (staged != added.size() || std::memchr(added.data(), '\r', staged) || std::memchr(added.data(), '\n', staged)) return {};
+
+	auto result = std::make_shared<std::vector<Piece>>();
+	result->reserve(source.size() + 2 * ops.size());
+	const auto append = [&result](BufferKind kind, Offset start, Offset length) {
+		if (!result->empty() && result->back().source == kind && result->back().span.end() == start)
+			result->back().span.length += length;
+		else
+			result->emplace_back(kind, TextSpan(start, length));
+	};
+
+	// Each surviving gap contributes original or add-buffer spans. The new
+	// spans keep their offsets within the producer's buffer, in reverse order.
+	std::size_t index = 0;
+	Offset local = 0;
+	Offset cursor = 0;
+	for (std::size_t remaining = ops.size();; --remaining) {
+		const Offset keepEnd = remaining == 0 ? document.length() : ops[remaining - 1].range.start;
+		bool afterCR = false;
+		while (cursor < keepEnd) {
+			const Piece &piece = source[index];
+			const Offset length = std::min(keepEnd - cursor, piece.span.length - local);
+			append(piece.source, piece.span.start + local, length);
+			cursor += length;
+			local += length;
+			if (cursor == keepEnd && remaining != 0) afterCR = document.pieceChunk(index).data[local - 1] == '\r';
+			if (local == piece.span.length) {
+				++index;
+				local = 0;
+			}
+		}
+		if (remaining == 0) break;
+
+		const StagedEditOperation &op = ops[remaining - 1];
+		while (cursor < op.range.end) {
+			const PieceChunkView chunk = document.pieceChunk(index);
+			const Offset length = std::min(op.range.end - cursor, chunk.length - local);
+			if (std::memchr(chunk.data + local, '\r', length) || std::memchr(chunk.data + local, '\n', length)) return {};
+			cursor += length;
+			local += length;
+			if (local == chunk.length) {
+				++index;
+				local = 0;
+			}
+		}
+		// Even a temporary join of CR and LF affects the line index.
+		if (afterCR && cursor < document.length() && document.pieceChunk(index).data[local] == '\n') return {};
+		if (!op.span.empty()) append(BufferKind::Add, document.addBufferLength() + op.span.start, op.span.length);
+	}
+	return result;
+}
+} // namespace
+
 CommitResult TextDocument::tryApply(const StagedEditTransaction &transaction) {
 	CommitResult result;
 	result.expectedVersion = transaction.baseVersion();
@@ -457,6 +526,10 @@ CommitResult TextDocument::tryApply(const StagedEditTransaction &transaction) {
 	bool touched = false;
 
 	const std::vector<StagedEditOperation> &ops = transaction.operations();
+	std::shared_ptr<std::vector<Piece>> replacements;
+	if (ops.size() > 1 && !hasEditedLineStartIndex() && mPieces)
+		replacements = separatedReplacementPieces(*this, *mPieces, transaction);
+	if (replacements && !transaction.buffer().empty()) mAddBuffer.append(transaction.buffer().text());
 	for (const auto &op : ops) {
 		if (op.kind == EditKind::SetText) {
 			touchStart = 0;
@@ -473,7 +546,24 @@ CommitResult TextDocument::tryApply(const StagedEditTransaction &transaction) {
 			touchEnd = touched ? std::max(touchEnd, end) : end;
 			touched = true;
 		}
-		mutated = applyStagedOperationNoVersionBump(op, transaction.buffer()) || mutated;
+		if (!replacements) {
+			mutated = applyStagedOperationNoVersionBump(op, transaction.buffer()) || mutated;
+			continue;
+		}
+		// Keep the original erase/insert order for checkpoint offsets.
+		if (!op.range.empty()) {
+			mLength -= op.range.length();
+			if (mLazyLineIndexComplete) shiftLazyLineIndexForEraseWithoutLineBreak(op.range.start, op.range.length());
+			else
+				invalidateLazyLineIndexFrom(op.range.start);
+		}
+		mLength += op.span.length;
+		shiftLazyLineIndexForInsertWithoutLineBreak(op.range.start, op.span.length);
+	}
+	if (replacements) {
+		mPieces = std::move(replacements);
+		markDirty();
+		mutated = true;
 	}
 
 	if (!mutated) {

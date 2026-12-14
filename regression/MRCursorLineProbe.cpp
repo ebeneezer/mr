@@ -23,6 +23,35 @@ int main() {
 		return 1;
 	}
 
+	// Shift three prefixes in one commit, including one across add-buffer
+	// boundaries. A worker can still read the previous version.
+	TextDocument block("  a\r\n  b\n    c");
+	block.insert(6, " ");
+	if (block.lineCount() != 3) return 1;
+	const ReadSnapshot before = block.readSnapshot();
+	StagedEditTransaction shift(before);
+	shift.replace({10, 14}, "\t");
+	shift.replace({5, 8}, "");
+	shift.replace({0, 2}, "    ");
+	if (!block.tryApply(shift).applied() || !block.tryApply(shift).conflicted() ||
+	    block.text() != "    a\r\nb\n\tc" || block.lineStartByIndex(1) != 7 || block.lineStartByIndex(2) != 9 ||
+	    before.text() != "  a\r\n   b\n    c" || before.lineStartByIndex(2) != 10) {
+		std::cerr << "Staged block edits changed the wrong version or line positions\n";
+		return 1;
+	}
+
+	// A deletion can join CR and LF without removing either byte.
+	TextDocument join("A\r  \nX\n  Y");
+	if (join.lineCount() != 4) return 1;
+	StagedEditTransaction trim(join.version());
+	trim.replace({7, 9}, " ");
+	trim.replace({2, 4}, "");
+	if (!join.tryApply(trim).applied() || join.text() != "A\r\nX\n Y" ||
+	    join.lineCount() != 3 || join.lineStartByIndex(2) != 5) {
+		std::cerr << "Joining CR and LF left stale line numbers after a block edit\n";
+		return 1;
+	}
+
 	for (const char *eol : {"\n", "\r\n"}) {
 		const Offset firstLineBytes = 248;
 		std::string text(firstLineBytes, 'x');
