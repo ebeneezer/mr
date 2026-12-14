@@ -1,5 +1,4 @@
 #include "../app/utils/MRFileIOUtils.hpp"
-#define Uses_MsgBox
 #define Uses_TDisplay
 #define Uses_TApplication
 #define Uses_TProgram
@@ -13,7 +12,6 @@
 #include "../coprocessor/MRCoprocessor.hpp"
 #include "../app/commands/MRWindowCommands.hpp"
 #include "../ui/MREditWindow.hpp"
-#include "../ui/MRMessageLineController.hpp"
 #include "../ui/MRWindowSupport.hpp"
 
 #include <cstdio>
@@ -92,6 +90,13 @@ bool captureMacroStagedExecutionInput(MREditWindow *window, MRMacroStagedExecuti
 	conflictSnapshot.windowX2 = input.windowX2;
 	conflictSnapshot.windowY2 = input.windowY2;
 	return true;
+}
+
+// Child macros also append errors to their caller's log. The caller may
+// recover via ERROR_LEVEL, so do not infer failure from the log contents.
+void logMacroVmErrors(const std::string &label, const std::vector<std::string> &lines) {
+	for (const std::string &line : lines)
+		if (line.compare(0, 9, "VM Error:") == 0) mrLogMessage(label + ": " + line);
 }
 
 namespace {
@@ -272,14 +277,11 @@ std::string joinNames(const std::vector<std::string> &names) {
 	return out.str();
 }
 
-void showErrorBox(const char *title, const char *text) {
-	if (title == nullptr) title = "Error";
-	if (text == nullptr) text = "Unknown error.";
-
-	messageBox(mfError | mfOKButton, "%s:\n\n%s", title, text);
+void logMacroError(const char *title, const char *text) {
+	mrLogMessage(std::string(title != nullptr ? title : "Macro") + ": " + (text != nullptr ? text : "Unknown error."));
 }
 
-bool runMacroSource(const char *displayName, const char *source, const MRMacroExecutionProfile *routeProfile, std::string *errorMessage, bool showErrorDialogs, MRMacroExecutionSession *sessionOut = nullptr, const MRMacroExecutionOwner *ownerOverride = nullptr, const char *unitName = nullptr, const char *closureId = nullptr, bool logRoute = true) {
+bool runMacroSource(const char *displayName, const char *source, const MRMacroExecutionProfile *routeProfile, std::string *errorMessage, bool logErrors, MRMacroExecutionSession *sessionOut = nullptr, const MRMacroExecutionOwner *ownerOverride = nullptr, const char *unitName = nullptr, const char *closureId = nullptr, bool logRoute = true) {
 	size_t bytecodeSize = 0;
 	unsigned char *bytecode = nullptr;
 	std::shared_ptr<VirtualMachine> vm = std::make_shared<VirtualMachine>();
@@ -298,12 +300,12 @@ bool runMacroSource(const char *displayName, const char *source, const MRMacroEx
 	if (errorMessage != nullptr) errorMessage->clear();
 	if (source == nullptr) {
 		if (errorMessage != nullptr) *errorMessage = "No macro source available.";
-		if (showErrorDialogs) showErrorBox("Macro Loader", "No macro source available.");
+		if (logErrors) logMacroError("Macro Loader", "No macro source available.");
 		return false;
 	}
 	if (!vm) {
 		if (errorMessage != nullptr) *errorMessage = "Unable to create VM.";
-		if (showErrorDialogs) showErrorBox("Macro Loader", "Unable to create VM.");
+		if (logErrors) logMacroError("Macro Loader", "Unable to create VM.");
 		return false;
 	}
 
@@ -312,7 +314,7 @@ bool runMacroSource(const char *displayName, const char *source, const MRMacroEx
 		const char *err = get_last_compile_error();
 		if (err == nullptr || *err == '\0') err = "Compilation failed.";
 		if (errorMessage != nullptr) *errorMessage = err;
-		if (showErrorDialogs) showErrorBox(displayName != nullptr ? displayName : "Macro Loader", err);
+		if (logErrors) logMacroError(displayName != nullptr ? displayName : "Macro Loader", err);
 		return false;
 	}
 	if (!selectedUnitName.empty()) {
@@ -335,7 +337,7 @@ bool runMacroSource(const char *displayName, const char *source, const MRMacroEx
 		if (!found) {
 			std::free(bytecode);
 			if (errorMessage != nullptr) *errorMessage = "Compiled MRMac unit not found: " + selectedUnitName;
-			if (showErrorDialogs) showErrorBox(displayName != nullptr ? displayName : "Macro Loader", errorMessage != nullptr ? errorMessage->c_str() : "Compiled MRMac unit not found.");
+			if (logErrors) logMacroError(displayName != nullptr ? displayName : "Macro Loader", errorMessage != nullptr ? errorMessage->c_str() : "Compiled MRMac unit not found.");
 			return false;
 		}
 		profileOffset = entryOffset;
@@ -382,7 +384,7 @@ bool runMacroSource(const char *displayName, const char *source, const MRMacroEx
 		});
 		if (taskId == 0) {
 			if (errorMessage != nullptr) *errorMessage = "Unable to start background macro worker.";
-			if (showErrorDialogs) showErrorBox(label.c_str(), "Unable to start background macro worker.");
+			if (logErrors) logMacroError(label.c_str(), "Unable to start background macro worker.");
 			return false;
 		}
 		session.taskId = taskId;
@@ -444,7 +446,7 @@ bool runMacroSource(const char *displayName, const char *source, const MRMacroEx
 			});
 			if (taskId == 0) {
 				if (errorMessage != nullptr) *errorMessage = "Unable to start staged background macro worker.";
-				if (showErrorDialogs) showErrorBox(label.c_str(), "Unable to start staged background macro worker.");
+				if (logErrors) logMacroError(label.c_str(), "Unable to start staged background macro worker.");
 				return false;
 			}
 			session.taskId = taskId;
@@ -475,11 +477,15 @@ bool runMacroSource(const char *displayName, const char *source, const MRMacroEx
 		mrLogMessage(routeLogLine.c_str());
 	}
 
+	// The interactive runner consumes diagnostics only. Keep instruction traces
+	// out of the bounded VM log so that late errors still reach the UI log.
+	vm->setVerboseLogging(false);
 	vm->setAsyncDelayEnabled(true);
 	vm->setExecutionSessionContext(session.sessionId);
 	if (!selectedClosureId.empty()) vm->setClosureContext(selectedClosureId);
 	vm->executeAt(bytecode, bytecodeSize, entryOffset, std::string(), label, true, false);
 	std::free(bytecode);
+	logMacroVmErrors(label, vm->log);
 	if (vm->hasPendingDelay()) {
 		session.route = MRMacroExecutionRoute::ForegroundDelay;
 		session.state = MRMacroExecutionState::Yielded;
@@ -544,6 +550,7 @@ std::vector<MRMacroExecutionSession> pendingForegroundMacroExecutionSessions() {
 
 bool pumpForegroundMacroDelays() {
 	std::vector<MRMacroExecutionResult> results;
+	std::vector<std::string> errors;
 	bool resumed = false;
 	{
 		std::lock_guard<std::mutex> lock(pendingForegroundMacrosMutex);
@@ -570,7 +577,10 @@ bool pumpForegroundMacroDelays() {
 			}
 			if (pending.vm->hasPendingDelay()) {
 				bool executed = false;
+				const std::size_t firstLine = pending.vm->log.size();
 				const bool waiting = pending.vm->resumePendingDelay(&executed);
+				for (std::size_t line = firstLine; line < pending.vm->log.size(); ++line)
+					if (pending.vm->log[line].compare(0, 9, "VM Error:") == 0) errors.push_back(session.label + ": " + pending.vm->log[line]);
 				resumed = resumed || executed;
 				if (waiting) {
 					++i;
@@ -587,6 +597,7 @@ bool pumpForegroundMacroDelays() {
 			pendingForegroundMacros.erase(pendingForegroundMacros.begin() + index);
 		}
 	}
+	for (const std::string &error : errors) mrLogMessage(error);
 	for (std::size_t index = 0; index < results.size(); ++index) {
 		const MRMacroExecutionResult &result = results[index];
 
@@ -642,7 +653,7 @@ std::size_t requestMacroExecutionCancellationForOwner(const MRMacroExecutionOwne
 	return cancelledCount;
 }
 
-bool runMacroFileByPathRouted(const char *path, bool forceUiThread, std::string *errorMessage, bool showErrorDialogs, MREditWindow *targetWindow = nullptr, bool directExecution = false) {
+bool runMacroFileByPathRouted(const char *path, bool forceUiThread, std::string *errorMessage, bool logErrors, MREditWindow *targetWindow = nullptr, bool directExecution = false) {
 	std::string resolvedPath = expandUserPath(path);
 	std::string source;
 	std::string ioError;
@@ -656,13 +667,13 @@ bool runMacroFileByPathRouted(const char *path, bool forceUiThread, std::string 
 	if (errorMessage != nullptr) errorMessage->clear();
 	if (resolvedPath.empty()) {
 		if (errorMessage != nullptr) *errorMessage = "No file name specified.";
-		if (showErrorDialogs) showErrorBox("Macro Loader", "No file name specified.");
+		if (logErrors) logMacroError("Macro Loader", "No file name specified.");
 		return false;
 	}
 
 	if (!hasMrmacExtension(resolvedPath)) {
 		if (errorMessage != nullptr) *errorMessage = "Only .mrmac files are allowed.";
-		if (showErrorDialogs) showErrorBox("Macro Loader", "Only .mrmac files are allowed.");
+		if (logErrors) logMacroError("Macro Loader", "Only .mrmac files are allowed.");
 		return false;
 	}
 	if (mrvmUniqueMacroFileAlreadyRun(resolvedPath)) return true;
@@ -676,25 +687,25 @@ bool runMacroFileByPathRouted(const char *path, bool forceUiThread, std::string 
 
 	if (!readTextFile(resolvedPath, source, ioError)) {
 		if (errorMessage != nullptr) *errorMessage = ioError;
-		if (showErrorDialogs) showErrorBox(resolvedPath.c_str(), ioError.c_str());
+		if (logErrors) logMacroError(resolvedPath.c_str(), ioError.c_str());
 		return false;
 	}
 
 	if (!selectPlaybackMacro(resolvedPath, source, macroName, loadError, &targetProfile)) {
 		if (errorMessage != nullptr) *errorMessage = loadError;
-		if (showErrorDialogs) showErrorBox(resolvedPath.c_str(), loadError.c_str());
+		if (logErrors) logMacroError(resolvedPath.c_str(), loadError.c_str());
 		return false;
 	}
 
 	if (!mrvmLoadMacroFile(resolvedPath, &loadError)) {
 		if (errorMessage != nullptr) *errorMessage = loadError;
-		if (showErrorDialogs) showErrorBox(resolvedPath.c_str(), loadError.c_str());
+		if (logErrors) logMacroError(resolvedPath.c_str(), loadError.c_str());
 		return false;
 	}
 
 	macroSpec = resolvedPath + "^" + macroName;
 	runnerSource = "$MACRO MacroPlaybackLauncher;\nRUN_MACRO('" + escapeMrmacSingleQuotedLiteral(macroSpec) + "');\nEND_MACRO;\n";
-	if (!runMacroSource(macroSpec.c_str(), runnerSource.c_str(), forceUiThread ? &uiThreadProfile : &targetProfile, errorMessage, showErrorDialogs)) {
+	if (!runMacroSource(macroSpec.c_str(), runnerSource.c_str(), forceUiThread ? &uiThreadProfile : &targetProfile, errorMessage, logErrors)) {
 		if (errorMessage != nullptr && errorMessage->empty()) *errorMessage = "Macro execution failed.";
 		return false;
 	}
@@ -702,27 +713,26 @@ bool runMacroFileByPathRouted(const char *path, bool forceUiThread, std::string 
 	return true;
 }
 
-bool runMacroFileByPath(const char *path, std::string *errorMessage, bool showErrorDialogs) {
-	return runMacroFileByPathRouted(path, false, errorMessage, showErrorDialogs);
+bool runMacroFileByPath(const char *path, std::string *errorMessage, bool logErrors) {
+	return runMacroFileByPathRouted(path, false, errorMessage, logErrors);
 }
 
-bool runMacroFileByPathOnUiThread(const char *path, std::string *errorMessage, bool showErrorDialogs) {
-	return runMacroFileByPathRouted(path, true, errorMessage, showErrorDialogs);
+bool runMacroFileByPathOnUiThread(const char *path, std::string *errorMessage, bool logErrors) {
+	return runMacroFileByPathRouted(path, true, errorMessage, logErrors);
 }
 
-bool runFileProfileMacro(const std::string &path, MREditWindow *targetWindow, const char *phase, bool showMessage) {
+bool runFileProfileMacro(const std::string &path, MREditWindow *targetWindow, const char *phase) {
 	if (path.empty()) return true;
 	std::string errorText;
 	if (runMacroFileByPathRouted(path.c_str(), true, &errorText, false, targetWindow, true)) return true;
 	std::string message = std::string(phase != nullptr ? phase : "File") + " macro failed: " + path;
 	if (!errorText.empty()) message += ": " + errorText;
 	mrLogMessage(message);
-	if (showMessage) mr::messageline::postAutoTimed(mr::messageline::Owner::DialogInteraction, message, mr::messageline::Kind::Error, mr::messageline::kPriorityHigh + 1);
 	return false;
 }
 
-bool runMacroSourceText(const char *displayName, const char *source, std::string *errorMessage, bool showErrorDialogs) {
-	if (!runMacroSource(displayName, source, nullptr, errorMessage, showErrorDialogs)) {
+bool runMacroSourceText(const char *displayName, const char *source, std::string *errorMessage, bool logErrors) {
+	if (!runMacroSource(displayName, source, nullptr, errorMessage, logErrors)) {
 		if (errorMessage != nullptr && errorMessage->empty()) *errorMessage = "Macro execution failed.";
 		return false;
 	}
@@ -730,14 +740,14 @@ bool runMacroSourceText(const char *displayName, const char *source, std::string
 	return true;
 }
 
-bool runMacroSourceTextAsExecutionSessionForOwner(const char *displayName, const char *source, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool showErrorDialogs) {
+bool runMacroSourceTextAsExecutionSessionForOwner(const char *displayName, const char *source, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool logErrors) {
 	if (sessionOut != nullptr) *sessionOut = MRMacroExecutionSession();
 	if (source == nullptr || *source == '\0') {
 		if (errorMessage != nullptr) *errorMessage = "No macro source available.";
-		if (showErrorDialogs) showErrorBox(displayName != nullptr ? displayName : "Macro Loader", "No macro source available.");
+		if (logErrors) logMacroError(displayName != nullptr ? displayName : "Macro Loader", "No macro source available.");
 		return false;
 	}
-	if (!runMacroSource(displayName, source, nullptr, errorMessage, showErrorDialogs, sessionOut, &owner)) {
+	if (!runMacroSource(displayName, source, nullptr, errorMessage, logErrors, sessionOut, &owner)) {
 		if (errorMessage != nullptr && errorMessage->empty()) *errorMessage = "Macro execution failed.";
 		return false;
 	}
@@ -745,19 +755,19 @@ bool runMacroSourceTextAsExecutionSessionForOwner(const char *displayName, const
 	return true;
 }
 
-bool runMacroSourceUnitAsExecutionSessionForOwner(const char *displayName, const char *source, const char *unitName, const char *closureId, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool showErrorDialogs) {
+bool runMacroSourceUnitAsExecutionSessionForOwner(const char *displayName, const char *source, const char *unitName, const char *closureId, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool logErrors) {
 	if (sessionOut != nullptr) *sessionOut = MRMacroExecutionSession();
 	if (source == nullptr || *source == '\0') {
 		if (errorMessage != nullptr) *errorMessage = "No macro source available.";
-		if (showErrorDialogs) showErrorBox(displayName != nullptr ? displayName : "Macro Loader", "No macro source available.");
+		if (logErrors) logMacroError(displayName != nullptr ? displayName : "Macro Loader", "No macro source available.");
 		return false;
 	}
 	if (unitName == nullptr || *unitName == '\0') {
 		if (errorMessage != nullptr) *errorMessage = "No MRMac unit specified.";
-		if (showErrorDialogs) showErrorBox(displayName != nullptr ? displayName : "Macro Loader", "No MRMac unit specified.");
+		if (logErrors) logMacroError(displayName != nullptr ? displayName : "Macro Loader", "No MRMac unit specified.");
 		return false;
 	}
-	if (!runMacroSource(displayName, source, nullptr, errorMessage, showErrorDialogs, sessionOut, &owner, unitName, closureId)) {
+	if (!runMacroSource(displayName, source, nullptr, errorMessage, logErrors, sessionOut, &owner, unitName, closureId)) {
 		if (errorMessage != nullptr && errorMessage->empty()) *errorMessage = "Macro execution failed.";
 		return false;
 	}
@@ -765,26 +775,26 @@ bool runMacroSourceUnitAsExecutionSessionForOwner(const char *displayName, const
 	return true;
 }
 
-bool runMacroSpecByName(const char *macroSpec, std::string *errorMessage, bool showErrorDialogs) {
+bool runMacroSpecByName(const char *macroSpec, std::string *errorMessage, bool logErrors) {
 	std::string spec = macroSpec != nullptr ? trimPathInput(macroSpec) : std::string();
 	std::string runError;
 
 	if (errorMessage != nullptr) errorMessage->clear();
 	if (spec.empty()) {
 		if (errorMessage != nullptr) *errorMessage = "No macro specification specified.";
-		if (showErrorDialogs) showErrorBox("Macro Runner", "No macro specification specified.");
+		if (logErrors) logMacroError("Macro Runner", "No macro specification specified.");
 		return false;
 	}
 	if (!mrvmRunMacroSpec(spec, &runError)) {
 		if (errorMessage != nullptr) *errorMessage = runError;
-		if (showErrorDialogs) showErrorBox(spec.c_str(), runError.empty() ? "Macro execution failed." : runError.c_str());
+		if (logErrors) logMacroError(spec.c_str(), runError.empty() ? "Macro execution failed." : runError.c_str());
 		return false;
 	}
 	return true;
 }
 
 namespace {
-bool runMacroSpecByNameAsExecutionSessionForOwnerRouted(const char *macroSpec, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool showErrorDialogs, bool forceUiThread) {
+bool runMacroSpecByNameAsExecutionSessionForOwnerRouted(const char *macroSpec, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool logErrors, bool forceUiThread) {
 	std::string spec = macroSpec != nullptr ? trimPathInput(macroSpec) : std::string();
 	std::string runnerSource;
 	MRMacroExecutionProfile targetProfile;
@@ -793,7 +803,7 @@ bool runMacroSpecByNameAsExecutionSessionForOwnerRouted(const char *macroSpec, c
 	if (errorMessage != nullptr) errorMessage->clear();
 	if (spec.empty()) {
 		if (errorMessage != nullptr) *errorMessage = "No macro specification specified.";
-		if (showErrorDialogs) showErrorBox("Macro Runner", "No macro specification specified.");
+		if (logErrors) logMacroError("Macro Runner", "No macro specification specified.");
 		return false;
 	}
 	if (!forceUiThread && mrvmReadMacroExecutionProfile(spec, targetProfile)) {
@@ -801,7 +811,7 @@ bool runMacroSpecByNameAsExecutionSessionForOwnerRouted(const char *macroSpec, c
 		targetProfile.flags |= mrefUiAffinity | mrefStagedWrite;
 	}
 	runnerSource = "$MACRO ScheduledMacroLauncher;\nRUN_MACRO('" + escapeMrmacSingleQuotedLiteral(spec) + "');\nEND_MACRO;\n";
-	if (!runMacroSource(spec.c_str(), runnerSource.c_str(), &targetProfile, errorMessage, showErrorDialogs, sessionOut, &owner, nullptr, nullptr, false)) {
+	if (!runMacroSource(spec.c_str(), runnerSource.c_str(), &targetProfile, errorMessage, logErrors, sessionOut, &owner, nullptr, nullptr, false)) {
 		if (errorMessage != nullptr && errorMessage->empty()) *errorMessage = "Macro execution failed.";
 		return false;
 	}
@@ -810,12 +820,12 @@ bool runMacroSpecByNameAsExecutionSessionForOwnerRouted(const char *macroSpec, c
 }
 } // namespace
 
-bool runMacroSpecByNameAsExecutionSessionForOwner(const char *macroSpec, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool showErrorDialogs) {
-	return runMacroSpecByNameAsExecutionSessionForOwnerRouted(macroSpec, owner, sessionOut, errorMessage, showErrorDialogs, false);
+bool runMacroSpecByNameAsExecutionSessionForOwner(const char *macroSpec, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool logErrors) {
+	return runMacroSpecByNameAsExecutionSessionForOwnerRouted(macroSpec, owner, sessionOut, errorMessage, logErrors, false);
 }
 
-bool runMacroSpecByNameAsExecutionSessionForOwnerOnUiThread(const char *macroSpec, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool showErrorDialogs) {
-	return runMacroSpecByNameAsExecutionSessionForOwnerRouted(macroSpec, owner, sessionOut, errorMessage, showErrorDialogs, true);
+bool runMacroSpecByNameAsExecutionSessionForOwnerOnUiThread(const char *macroSpec, const MRMacroExecutionOwner &owner, MRMacroExecutionSession *sessionOut, std::string *errorMessage, bool logErrors) {
+	return runMacroSpecByNameAsExecutionSessionForOwnerRouted(macroSpec, owner, sessionOut, errorMessage, logErrors, true);
 }
 
 bool runMacroFileByPath(const char *path) {

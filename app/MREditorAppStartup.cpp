@@ -502,7 +502,6 @@ bool runStartupAutomationFromCommandLine() {
 		}
 		if (errorText.empty()) errorText = "Macro execution failed.";
 		mrLogMessage(("Startup automation macro failed: " + macroFile + ": " + errorText).c_str());
-		mr::messageline::postAutoTimed(mr::messageline::Owner::MacroMessage, "startup macro failed: " + errorText, mr::messageline::Kind::Error, mr::messageline::kPriorityHigh);
 	}
 	return request.exitAfterRunMacro && !request.macroFiles.empty();
 }

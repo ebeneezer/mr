@@ -291,7 +291,7 @@ void MREditorApp::runConfiguredAutoexecMacros() {
 			mrLogMessage(("Autoexec bootstrap missing macro: " + fileName).c_str());
 			continue;
 		}
-		if (runMacroFileByPath(resolved.c_str(), &errorText, true)) {
+		if (runMacroFileByPath(resolved.c_str(), &errorText, false)) {
 			++executedCount;
 			survivingEntries.push_back(fileName);
 			continue;

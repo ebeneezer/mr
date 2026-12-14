@@ -135,7 +135,8 @@ VirtualMachine::InstructionFlow VirtualMachine::RuntimeProcedures::execute(MRVMP
 		} break;
 		case MRVMProcedure::LoadMacroFile: {
 			if (args.size() != 1 || !mrvmIsStringLike(args[0])) throw std::runtime_error("LOAD_MACRO_FILE expects one string argument.");
-			loadMacroFileIntoRegistry(mrvmValueAsString(args[0]), nullptr);
+			const std::string fileName = mrvmValueAsString(args[0]);
+			if (!loadMacroFileIntoRegistry(fileName, nullptr)) vm.appendLogLine("VM Error: LOAD_MACRO_FILE failed: " + fileName, true);
 		} break;
 		case MRVMProcedure::UnloadMacro: {
 			if (args.size() != 1 || !mrvmIsStringLike(args[0])) throw std::runtime_error("UNLOAD_MACRO expects one string argument.");

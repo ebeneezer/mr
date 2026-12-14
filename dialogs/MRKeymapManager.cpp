@@ -659,7 +659,8 @@ bool saveKeymapDraftToConfiguredState(const KeymapManagerDraft &draft, const std
 	const std::string previousFileUri = configuredKeymapFilePath();
 	MRSettingsWriteReport writeReport;
 
-	if (!runMacroFileByPath(fileUri.c_str(), &errorText, false)) return false;
+	errorText.clear();
+	if (!runMacroFileByPath(fileUri.c_str())) return false;
 	if (!setConfiguredKeymapFilePath(fileUri, &errorText)) return false;
 	if (!syncConfiguredKeymapAutoexecEntry(fileUri, previousFileUri, errorText)) return false;
 	if (!persistConfiguredSettingsSnapshot(&errorText, &writeReport)) return false;
@@ -673,7 +674,8 @@ bool saveKeymapDraftToConfiguredState(const KeymapManagerDraft &draft, const std
 bool applyKeymapDraftToConfiguredState(const KeymapManagerDraft &draft, std::string &errorText) {
 	const std::string source = buildSerializedKeymapFileSource(draft);
 
-	if (!runMacroSourceText("Keymap dialog", source.c_str(), &errorText, false)) return false;
+	errorText.clear();
+	if (!runMacroSourceText("Keymap dialog", source.c_str())) return false;
 	mrLogMessage("Keymap dialog applied current draft via VM macro execution.");
 	mrLogMessage(summarizeDraftForLog(draft));
 	errorText.clear();

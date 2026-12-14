@@ -576,7 +576,7 @@ class MREditWindow : public TWindow, public MRDesktopWindow {
 		if ((state & sfFocused) != 0) requestMRGitStatusProbe(this);
 		MREditSetupSettings editSettings;
 		effectiveEditSetupSettingsForPath(expandedName, editSettings);
-		static_cast<void>(runFileProfileMacro(editSettings.postLoadMacro, this, "Post-load", true));
+		static_cast<void>(runFileProfileMacro(editSettings.postLoadMacro, this, "Post-load"));
 		return true;
 	}
 

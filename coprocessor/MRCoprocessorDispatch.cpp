@@ -185,7 +185,7 @@ void runExternalIoPostBuildMacro(const mr::coprocessor::Result &result, const mr
 	}
 	if (!runBuildHookMacro(payload.postBuildMacro, buildHookContextFromPayload(payload), exitStatus, statusText, errorText, &macroError)) {
 		const std::string line = macroError.empty() ? "Post build macro failed." : macroError;
-		mr::messageline::postAutoTimed(mr::messageline::Owner::MacroMarquee, line, mr::messageline::Kind::Error, mr::messageline::kPriorityHigh);
+		mrLogMessage(line);
 	}
 }
 

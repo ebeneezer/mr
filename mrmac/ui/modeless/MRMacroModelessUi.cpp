@@ -11,6 +11,7 @@
 #include "../../../dialogs/setup/MRSetupCommon.hpp"
 #include "../../../ui/MRDesktopWindow.hpp"
 #include "../../../ui/MRWindowLayout.hpp"
+#include "../../../ui/MRWindowSupport.hpp"
 #include "MRVMModelessUiRuntime.hpp"
 
 #define Uses_TButton
@@ -290,14 +291,33 @@ class MRMacroModelessWindow final : public TWindow, public MRDesktopWindow {
 		MRWindowLayout::handleDragView(this, event, mode, limits, minSize, maxSize);
 	}
 
+	bool requestClose() {
+		// Leave the macro callback before destroying its controls. A posted
+		// cmClose would be routed to the focused window and can be overwritten.
+		if (closeTimer == nullptr) closeTimer = setTimer(1);
+		return closeTimer != nullptr;
+	}
+
+	bool finishClose(TTimerId timer) {
+		if (closeTimer == nullptr || closeTimer != timer) return false;
+		closeTimer = nullptr;
+		close();
+		return true;
+	}
+
 	void close() override {
 		MRMacroExecutionOwner executionOwner;
 		std::map<std::string, MRMacroModelessWindow *>::iterator it = g_windows.find(definition.windowId);
 
+		if (it == g_windows.end() || it->second != this) return;
+		g_windows.erase(it);
+		if (closeTimer != nullptr) {
+			killTimer(closeTimer);
+			closeTimer = nullptr;
+		}
 		executionOwner.modelessWindowId = definition.windowId;
 		removeRuntimeScheduledConsumersForOwner(executionOwner);
 		requestMacroExecutionCancellationForOwner(executionOwner);
-		if (it != g_windows.end() && it->second == this) g_windows.erase(it);
 		mrvmRemoveModelessWindowDefinition(definition.windowId);
 		mrNotifyWindowTopologyChanged();
 		TWindow::close();
@@ -349,6 +369,10 @@ class MRMacroModelessWindow final : public TWindow, public MRDesktopWindow {
 				}
 		}
 
+		if (event.what == evCommand && event.message.command == cmClose) {
+			TWindow::handleEvent(event);
+			return; // The window may have destroyed itself.
+		}
 		TWindow::handleEvent(event);
 		if (previousBounds != getBounds()) storeLiveGeometry();
 		if (event.what == evCommand) {
@@ -895,6 +919,7 @@ class MRMacroModelessWindow final : public TWindow, public MRDesktopWindow {
 		refreshSelectionControls();
 	}
 
+	TTimerId closeTimer = nullptr;
 	MRMacroModelessWindowDefinition definition;
 	TGroup *contentGroup = nullptr;
 	std::map<ushort, int> commandToButton;
@@ -1048,14 +1073,18 @@ bool commitMacroModelessCanvas(const std::string &windowId, const std::string &c
 
 bool closeMacroModelessWindow(const std::string &windowId) {
 	std::map<std::string, MRMacroModelessWindow *>::iterator it = g_windows.find(windowId);
-	TEvent closeEvent{};
 
-	if (it == g_windows.end() || it->second == nullptr) return false;
-	closeEvent.what = evCommand;
-	closeEvent.message.command = cmClose;
-	closeEvent.message.infoPtr = it->second;
-	it->second->putEvent(closeEvent);
-	return true;
+	if (it == g_windows.end() || it->second == nullptr) {
+		mrLogMessage("UI_MODELESS_CLOSE: window not found: " + windowId);
+		return false;
+	}
+	return it->second->requestClose();
+}
+
+bool finishMacroModelessClose(void *timer) {
+	for (const auto &entry : g_windows)
+		if (entry.second != nullptr && entry.second->finishClose(timer)) return true;
+	return false;
 }
 
 void refreshMacroModelessWindows() {

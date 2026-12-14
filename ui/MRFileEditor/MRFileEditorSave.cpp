@@ -171,10 +171,8 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 	effectiveEditSetupSettingsForPath(targetPath != nullptr ? targetPath : "", settings);
 	if (!mPreSaveMacroActive && !settings.preSaveMacro.empty()) {
 		MREditWindow *targetWindow = dynamic_cast<MREditWindow *>(owner);
-		MREditWindow *focusedWindow = currentEditWindow();
-		const bool showMessage = interactive || (targetWindow != nullptr && focusedWindow != nullptr && focusedWindow->editorCommandTarget() == targetWindow);
 		mPreSaveMacroActive = true;
-		static_cast<void>(runFileProfileMacro(settings.preSaveMacro, targetWindow, "Pre-save", showMessage));
+		static_cast<void>(runFileProfileMacro(settings.preSaveMacro, targetWindow, "Pre-save"));
 		mPreSaveMacroActive = false;
 	}
 	const std::size_t pieceCount = mBufferModel.document().pieceCount();

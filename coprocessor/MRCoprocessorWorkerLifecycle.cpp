@@ -273,32 +273,25 @@ void Coprocessor::reapRetiredWorkers() {
 	std::vector<std::unique_ptr<LaneState>> retiredLanes;
 	{
 		std::lock_guard<std::mutex> lock(workerMutex);
-		for (std::vector<std::unique_ptr<LaneState>>::iterator it = workers.begin(); it != workers.end();) {
-			bool retired = false;
-			if (*it != nullptr) {
-				std::lock_guard<std::mutex> laneLock((*it)->mutex);
-				retired = (*it)->retired;
+		auto collectRetired = [&](std::vector<std::unique_ptr<LaneState>> &lanes) {
+			auto keep = lanes.begin();
+			for (auto it = lanes.begin(); it != lanes.end(); ++it) {
+				bool retired = false;
+				if (*it != nullptr) {
+					std::lock_guard<std::mutex> laneLock((*it)->mutex);
+					retired = (*it)->retired;
+				}
+				if (retired) {
+					retiredLanes.push_back(std::move(*it));
+					continue;
+				}
+				if (keep != it) *keep = std::move(*it);
+				++keep;
 			}
-			if (!retired) {
-				++it;
-				continue;
-			}
-			retiredLanes.push_back(std::move(*it));
-			it = workers.erase(it);
-		}
-		for (std::vector<std::unique_ptr<LaneState>>::iterator it = retiringWorkers.begin(); it != retiringWorkers.end();) {
-			bool retired = false;
-			if (*it != nullptr) {
-				std::lock_guard<std::mutex> laneLock((*it)->mutex);
-				retired = (*it)->retired;
-			}
-			if (!retired) {
-				++it;
-				continue;
-			}
-			retiredLanes.push_back(std::move(*it));
-			it = retiringWorkers.erase(it);
-		}
+			lanes.erase(keep, lanes.end());
+		};
+		collectRetired(workers);
+		collectRetired(retiringWorkers);
 	}
 	for (std::unique_ptr<LaneState> &lane : retiredLanes)
 		if (lane != nullptr && lane->worker.joinable()) lane->worker.join();

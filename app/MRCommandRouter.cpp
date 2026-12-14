@@ -1842,7 +1842,8 @@ bool handleBuildCurrentFile(mr::coprocessor::BuildDebuggerContinuation debuggerC
 		std::string postError;
 
 		static_cast<void>(runBuildHookMacro(compilerProfile.postBuildMacro, buildContext, -1, "FAILED", errorText.empty() ? "Pre build macro failed." : errorText, &postError));
-		postDialogWarning(errorText.empty() ? "Pre build macro failed." : errorText);
+		mrLogMessage(errorText.empty() ? "Pre build macro failed." : errorText);
+		if (!postError.empty()) mrLogMessage(postError);
 		return true;
 	}
 	const bool sourceChangedAfterSave = !sourceStatAvailable || ::stat(sourcePath.c_str(), &sourceAfterHook) != 0 ||

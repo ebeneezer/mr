@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 using Value = VirtualMachine::Value;
@@ -393,7 +394,7 @@ Value mrvmDefaultValueForType(int type) {
 	}
 }
 
-Value mrvmCoerceForStore(const Value &value, int targetType) {
+Value mrvmCoerceForStore(Value value, int targetType) {
 	switch (targetType) {
 		case TYPE_INT:
 			if (value.type == TYPE_INT) return value;
@@ -450,5 +451,5 @@ void mrvmArrayWriteValue(Value &arrayValue, int index, const Value &value, MRVMH
 		Value defaultElement = coerceArrayElementForStore(mrvmDefaultValueForType(arrayValue.arrayElementType), arrayValue.arrayElementType, localStore, globalStore, arrayValue.globalStorage);
 		arrayValue.arrayValues.resize(static_cast<std::size_t>(index), defaultElement);
 	}
-	arrayValue.arrayValues[static_cast<std::size_t>(index - 1)] = stored;
+	arrayValue.arrayValues[static_cast<std::size_t>(index - 1)] = std::move(stored);
 }

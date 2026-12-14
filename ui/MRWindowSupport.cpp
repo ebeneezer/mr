@@ -686,8 +686,7 @@ bool mrHandleRuntimeKeymapEvent(TEvent &event, MRKeymapContext context, MREditWi
 		case MRKeymapResolver::ResultKind::Matched:
 			event.what = evNothing;
 			if (result.target.type == MRKeymapBindingType::Macro) {
-				if (!dispatchMRKeymapMacro(result.target.target))
-					mr::messageline::postAutoTimed(mr::messageline::Owner::DialogInteraction, "Macro binding failed: " + result.target.target, mr::messageline::Kind::Error, mr::messageline::kPriorityHigh);
+				static_cast<void>(dispatchMRKeymapMacro(result.target.target));
 				return true;
 			}
 			if (!dispatchMRKeymapAction(result.target.target, result.sequenceText, targetWindow))

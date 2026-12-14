@@ -346,24 +346,34 @@ bool mrvmExecSessionsReadResult(MRVMRuntimeKv &runtimeKv, const Value &hash, MRM
 	return true;
 }
 
-std::vector<std::uint64_t> mrvmExecSessionsSortedHashUintKeys(MRVMRuntimeKv &runtimeKv, const Value &hash) {
+static std::vector<std::uint64_t> numericHashKeys(MRVMRuntimeKv &runtimeKv, const Value &hash) {
+	const std::vector<std::string> keys = runtimeKv.globalStore().keys(hash.hashHandle);
 	std::vector<std::uint64_t> ids;
-	std::vector<std::string> keys = runtimeKv.globalStore().keys(hash.hashHandle);
-
-	for (std::size_t index = 0; index < keys.size(); ++index) {
+	ids.reserve(keys.size());
+	for (const std::string &key : keys) {
 		std::uint64_t id = 0;
-		if (parseUint64Text(keys[index], id)) ids.push_back(id);
+		if (parseUint64Text(key, id)) ids.push_back(id);
 	}
+	return ids;
+}
+
+std::vector<std::uint64_t> mrvmExecSessionsSortedHashUintKeys(MRVMRuntimeKv &runtimeKv, const Value &hash) {
+	std::vector<std::uint64_t> ids = numericHashKeys(runtimeKv, hash);
 	std::sort(ids.begin(), ids.end());
 	return ids;
 }
 
 void mrvmExecSessionsTrimHashByNumericKeys(MRVMRuntimeKv &runtimeKv, const Value &hash, std::size_t limit) {
-	std::vector<std::uint64_t> ids = mrvmExecSessionsSortedHashUintKeys(runtimeKv, hash);
-	std::size_t removeCount;
-
+	std::vector<std::uint64_t> ids = numericHashKeys(runtimeKv, hash);
 	if (ids.size() <= limit) return;
-	removeCount = ids.size() - limit;
+
+	// The normal append evicts one entry. Keep numeric eviction order for bulk trims.
+	const std::size_t removeCount = ids.size() - limit;
+	if (removeCount == 1) {
+		static_cast<void>(runtimeKv.eraseChild(hash, std::to_string(*std::min_element(ids.begin(), ids.end()))));
+		return;
+	}
+	std::partial_sort(ids.begin(), ids.begin() + removeCount, ids.end());
 	for (std::size_t index = 0; index < removeCount; ++index)
 		static_cast<void>(runtimeKv.eraseChild(hash, std::to_string(ids[index])));
 }
@@ -528,12 +538,13 @@ std::vector<MRRuntimeScheduledConsumer> mrvmExecSessionsRuntimeScheduledConsumer
 
 	if (!mrvmExecSessionsFindChildPath(runtimeKv, {"scheduler", "consumers"}, consumers)) return result;
 	consumerIds = mrvmExecSessionsSortedHashUintKeys(runtimeKv, consumers);
+	result.reserve(consumerIds.size());
 	for (std::size_t index = 0; index < consumerIds.size(); ++index) {
 		const std::uint64_t consumerId = consumerIds[index];
 		Value consumerHash;
 		MRRuntimeScheduledConsumer consumer;
 		if (!runtimeKv.findChild(consumers, std::to_string(consumerId), consumerHash)) continue;
-		if (readRuntimeScheduledConsumerHash(runtimeKv, consumerHash, consumer)) result.push_back(consumer);
+		if (readRuntimeScheduledConsumerHash(runtimeKv, consumerHash, consumer)) result.push_back(std::move(consumer));
 	}
 	return result;
 }
@@ -568,12 +579,13 @@ std::vector<MRRuntimeSchedulerEvent> mrvmExecSessionsRecentRuntimeSchedulerEvent
 
 	if (!mrvmExecSessionsFindChildPath(runtimeKv, {"scheduler", "events", "recent"}, events)) return result;
 	eventIds = mrvmExecSessionsSortedHashUintKeys(runtimeKv, events);
+	result.reserve(eventIds.size());
 	for (std::size_t index = 0; index < eventIds.size(); ++index) {
 		const std::uint64_t eventId = eventIds[index];
 		Value eventHash;
 		MRRuntimeSchedulerEvent event;
 		if (!runtimeKv.findChild(events, std::to_string(eventId), eventHash)) continue;
-		if (readRuntimeSchedulerEventHash(runtimeKv, eventHash, event)) result.push_back(event);
+		if (readRuntimeSchedulerEventHash(runtimeKv, eventHash, event)) result.push_back(std::move(event));
 	}
 	return result;
 }
@@ -624,12 +636,13 @@ std::vector<MRMacroExecutionSession> mrvmActiveMacroExecutionSessions() {
 
 	if (!mrvmExecSessionsFindChildPath(runtimeKv, {"sessions", "active", "byTask"}, activeByTask)) return sessions;
 	taskIds = mrvmExecSessionsSortedHashUintKeys(runtimeKv, activeByTask);
+	sessions.reserve(taskIds.size());
 	for (std::size_t index = 0; index < taskIds.size(); ++index) {
 		const std::uint64_t taskId = taskIds[index];
 		Value sessionHash;
 		MRMacroExecutionSession session;
 		if (!runtimeKv.findChild(activeByTask, std::to_string(taskId), sessionHash)) continue;
-		if (mrvmExecSessionsReadSession(runtimeKv, sessionHash, session)) sessions.push_back(session);
+		if (mrvmExecSessionsReadSession(runtimeKv, sessionHash, session)) sessions.push_back(std::move(session));
 	}
 	return sessions;
 }
@@ -639,8 +652,8 @@ std::vector<MRMacroExecutionSession> mrvmActiveMacroExecutionSessionsForOwner(co
 	std::vector<MRMacroExecutionSession> matches;
 
 	for (std::size_t index = 0; index < sessions.size(); ++index) {
-		const MRMacroExecutionSession &session = sessions[index];
-		if (macroExecutionOwnerMatches(session.owner, owner)) matches.push_back(session);
+		MRMacroExecutionSession &session = sessions[index];
+		if (macroExecutionOwnerMatches(session.owner, owner)) matches.push_back(std::move(session));
 	}
 	return matches;
 }
@@ -700,12 +713,13 @@ std::vector<MRMacroExecutionResult> mrvmRecentMacroExecutionResults() {
 
 	if (!mrvmExecSessionsFindChildPath(runtimeKv, {"results", "recent"}, recentResults)) return results;
 	resultIds = mrvmExecSessionsSortedHashUintKeys(runtimeKv, recentResults);
+	results.reserve(resultIds.size());
 	for (std::size_t index = 0; index < resultIds.size(); ++index) {
 		const std::uint64_t resultId = resultIds[index];
 		Value resultHash;
 		MRMacroExecutionResult result;
 		if (!runtimeKv.findChild(recentResults, std::to_string(resultId), resultHash)) continue;
-		if (mrvmExecSessionsReadResult(runtimeKv, resultHash, result)) results.push_back(result);
+		if (mrvmExecSessionsReadResult(runtimeKv, resultHash, result)) results.push_back(std::move(result));
 	}
 	return results;
 }
@@ -750,12 +764,13 @@ std::vector<MRMacroExecutionSession> mrvmPendingForegroundMacroExecutionSessions
 
 	if (!mrvmExecSessionsFindChildPath(runtimeKv, {"sessions", "pending", "foregroundDelay"}, pendingDelay)) return sessions;
 	sessionIds = mrvmExecSessionsSortedHashUintKeys(runtimeKv, pendingDelay);
+	sessions.reserve(sessionIds.size());
 	for (std::size_t index = 0; index < sessionIds.size(); ++index) {
 		const std::uint64_t sessionId = sessionIds[index];
 		Value sessionHash;
 		MRMacroExecutionSession session;
 		if (!runtimeKv.findChild(pendingDelay, std::to_string(sessionId), sessionHash)) continue;
-		if (mrvmExecSessionsReadSession(runtimeKv, sessionHash, session)) sessions.push_back(session);
+		if (mrvmExecSessionsReadSession(runtimeKv, sessionHash, session)) sessions.push_back(std::move(session));
 	}
 	return sessions;
 }

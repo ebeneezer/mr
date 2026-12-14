@@ -932,6 +932,6 @@ void mrLoadWorkspace(const std::string &filename) {
 
 		if (window == nullptr) continue;
 		effectiveEditSetupSettingsForPath(window->currentFileName(), editSettings);
-		static_cast<void>(runFileProfileMacro(editSettings.postLoadMacro, window, "Post-load", true));
+		static_cast<void>(runFileProfileMacro(editSettings.postLoadMacro, window, "Post-load"));
 	}
 }

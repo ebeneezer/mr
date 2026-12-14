@@ -429,7 +429,7 @@ bool openMacroSourceInEditor(const std::string &path) {
 	if (target == nullptr) target = createEditorWindow(baseNameOf(path).c_str());
 	if (target == nullptr) return false;
 	if (!target->loadFromFile(path.c_str())) {
-		postMacroDialogError("Unable to load macro file: " + path);
+		mrLogMessage("Unable to load macro file: " + path);
 		return false;
 	}
 	static_cast<void>(mrActivateEditWindow(target));
@@ -628,7 +628,7 @@ class MacroLibraryDialog : public MRDialogFoundation, public MacroLibraryActivat
 	void activateFocusedEntry(bool fromAutoexecList) override {
 		if (fromAutoexecList) return;
 		if (selectedEntryHasCompileError()) {
-			showSelectedEntryError();
+			logSelectedEntryError();
 			return;
 		}
 		handlePlayback();
@@ -768,11 +768,11 @@ class MacroLibraryDialog : public MRDialogFoundation, public MacroLibraryActivat
 		return entry != nullptr && !entry->compileError.empty();
 	}
 
-	void showSelectedEntryError() {
+	void logSelectedEntryError() {
 		const MacroFileEntry *entry = selectedEntry();
 
 		if (entry == nullptr || entry->compileError.empty()) return;
-		messageBox(mfError | mfOKButton, "Invalid macro file.\n%s\n\n%s", entry->displayName.c_str(), entry->compileError.c_str());
+		mrLogMessage("Invalid macro file: " + entry->displayName + ": " + entry->compileError);
 	}
 
 	void refreshEntries(int keepIndex) {
@@ -1007,11 +1007,11 @@ class MacroLibraryDialog : public MRDialogFoundation, public MacroLibraryActivat
 		const MacroFileEntry *entry = selectedEntry();
 		if (entry == nullptr) return;
 		if (!entry->compileError.empty()) {
-			showSelectedEntryError();
+			logSelectedEntryError();
 			return;
 		}
 		if (entry->macroName.empty()) {
-			postMacroDialogError("Macro file has no debuggable macro: " + entry->displayName);
+			mrLogMessage("Macro file has no debuggable macro: " + entry->displayName);
 			return;
 		}
 		debugPathValue = entry->path;
@@ -1104,19 +1104,19 @@ bool runMacroLibraryDialog() {
 		}
 		if (!mrvmLoadMacroFile(debugPath, &errorText)) {
 			forgetLoadDialogPath(MRDialogHistoryScope::MacroFile, debugPath.c_str());
-			postMacroDialogError(errorText.empty() ? "Unable to load macro file for debug." : errorText);
+			mrLogMessage(errorText.empty() ? "Unable to load macro file for debug." : errorText);
 			return false;
 		}
 		rememberLoadDialogPath(MRDialogHistoryScope::MacroFile, debugPath.c_str());
 		debugResult = mrvmStartDebugMacroByName(debugMacroName, MRMacroExecutionOwner(), &session, &errorText, true);
 		if (beforeColors != configuredColorSetupSettings()) redrawAfterMacroColorChange();
 		if (debugResult.hadError || debugResult.stopReason == mrdStopError) {
-			postMacroDialogError(errorText.empty() ? "Debug macro failed." : errorText);
+			mrLogMessage(errorText.empty() ? "Debug macro failed." : errorText);
 			return false;
 		}
 		if (debugResult.paused) {
 			if (!openMacroDebuggerBento(debugPath, debugMacroName, session, debugResult)) {
-				postMacroDialogError("Unable to open macro debugger UI.");
+				mrLogMessage("Unable to open macro debugger UI.");
 				return false;
 			}
 			mr::messageline::postAutoTimed(mr::messageline::Owner::DialogInteraction, "Debug paused: " + debugMacroName + " session #" + std::to_string(session.sessionId), mr::messageline::Kind::Info, mr::messageline::kPriorityMedium);

@@ -127,6 +127,7 @@ VirtualMachine::InstructionFlow VirtualMachine::MacroProcedures::execute(MRVMPro
 			spec = mrvmValueAsString(args[0]);
 			if (!mrvmParseRunMacroSpec(spec, filePart, macroPart, paramPart)) {
 				setRuntimeErrorLevel(5001);
+				vm.appendLogLine("VM Error: invalid RUN_MACRO specification.", true);
 				return InstructionFlow::SkipPostInstruction;
 			}
 
@@ -137,18 +138,20 @@ VirtualMachine::InstructionFlow VirtualMachine::MacroProcedures::execute(MRVMPro
 			if (!readLoadedMacroByKey(macroKey, macroRef) || (!targetFileKey.empty() && macroRef.fileKey != targetFileKey)) {
 				if (backgroundStaged) {
 					setRuntimeErrorLevel(5001);
+					vm.appendLogLine("VM Error: RUN_MACRO target not found: " + macroPart, true);
 					return InstructionFlow::SkipPostInstruction;
 				}
-				if (!filePart.empty()) {
-					if (!loadMacroFileIntoRegistry(filePart, &targetFileKey)) return InstructionFlow::SkipPostInstruction;
-				} else {
-					if (!loadMacroFileIntoRegistry(macroPart, &targetFileKey)) return InstructionFlow::SkipPostInstruction;
+				const std::string &fileName = filePart.empty() ? macroPart : filePart;
+				if (!loadMacroFileIntoRegistry(fileName, &targetFileKey)) {
+					vm.appendLogLine("VM Error: RUN_MACRO could not load " + fileName, true);
+					return InstructionFlow::SkipPostInstruction;
 				}
 				static_cast<void>(readLoadedMacroByKey(macroKey, macroRef));
 			}
 
 			if (macroRef.displayName.empty() || (!targetFileKey.empty() && macroRef.fileKey != targetFileKey)) {
 				setRuntimeErrorLevel(5001);
+				vm.appendLogLine("VM Error: RUN_MACRO target not found: " + macroPart, true);
 				return InstructionFlow::SkipPostInstruction;
 			}
 			if (vm.debugState.runActive) {
@@ -186,7 +189,7 @@ VirtualMachine::InstructionFlow VirtualMachine::MacroProcedures::execute(MRVMPro
 				else if (childRef.transientAttr)
 					evictTransientFileImage(childRef.fileKey);
 				setRuntimeErrorLevel(0);
-			} else if (!executeLoadedMacroWithConfiguredKeymapBatch(macroKey, paramPart, &vm.log))
+			} else if (!executeLoadedMacroWithConfiguredKeymapBatch(macroKey, paramPart, &vm.log, vm.verboseLogging))
 				return InstructionFlow::SkipPostInstruction;
 		} break;
 		case MRVMProcedure::ExpandTabs:

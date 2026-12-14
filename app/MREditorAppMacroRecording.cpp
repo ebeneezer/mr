@@ -389,7 +389,7 @@ void MREditorApp::finalizeKeystrokeRecording() {
 	macroSource = source.str();
 
 	if (!validateMacroSource(macroSource, validationError)) {
-		mr::messageline::postAutoTimed(mr::messageline::Owner::DialogInteraction, "Recorded macro is invalid: " + validationError, mr::messageline::Kind::Error, mr::messageline::kPriorityHigh);
+		mrLogMessage("Recorded macro is invalid: " + validationError);
 		return;
 	}
 
@@ -420,7 +420,7 @@ void MREditorApp::finalizeKeystrokeRecording() {
 		}
 
 		if (!mrvmLoadMacroFile(sessionPath, &loadError)) {
-			mr::messageline::postAutoTimed(mr::messageline::Owner::DialogInteraction, "Could not bind recorded macro: " + loadError, mr::messageline::Kind::Error, mr::messageline::kPriorityHigh);
+			mrLogMessage("Could not bind recorded macro: " + loadError);
 			return;
 		}
 		{

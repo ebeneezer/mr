@@ -1,0 +1,58 @@
+$MACRO_FILE TimerCloseProbe;
+
+$MACRO TimerCloseProbe FROM EDIT;
+RUN_MACRO('TimerCloseProbe^ProbeLateError');
+SET_GLOBAL_INT('PROBE_CLOSE_STEP', 0);
+SET_GLOBAL_INT('PROBE_PULSES', 0);
+UI_DIALOG(2, 2, 32, 7, 'Pulse');
+MMP_STATUS_FIELD(2, 2, 24, 'Status', 'Waiting');
+UI_MODELESS_SHOW('ProbePulse');
+MMP_TIMER_START('ProbePulse', 'Update', 100, 'TimerCloseProbe^ProbePulseTick');
+
+UI_DIALOG(40, 2, 32, 7, 'Control');
+UI_MODELESS_SHOW('ProbeControl');
+MMP_TIMER_START('ProbeControl', 'Update', 400, 'TimerCloseProbe^ProbeCloseTick');
+END_MACRO;
+
+$MACRO ProbePulseTick;
+DEF_INT(Count);
+Count := GLOBAL_INT('PROBE_PULSES') + 1;
+SET_GLOBAL_INT('PROBE_PULSES', Count);
+MMP_STATUS_SET('ProbePulse', 'Status', 'Pulse ' + STR(Count));
+END_MACRO;
+
+$MACRO ProbeCloseTick;
+DEF_INT(Step, First, Second, Code);
+Step := GLOBAL_INT('PROBE_CLOSE_STEP') + 1;
+SET_GLOBAL_INT('PROBE_CLOSE_STEP', Step);
+IF Step = 2 THEN
+    UI_MODELESS_CLOSE('ProbePulse');
+    First := RETURN_INT;
+    UI_MODELESS_CLOSE('ProbePulse');
+    Second := RETURN_INT;
+    WRITE_SOD('TimerCloseProbe requests ' + STR(First) + ',' + STR(Second));
+END;
+IF Step = 4 THEN
+    SET_GLOBAL_INT('PROBE_AFTER_CLOSE', GLOBAL_INT('PROBE_PULSES'));
+    UI_MODELESS_CLOSE('ProbePulse');
+    First := RETURN_INT;
+    Code := ERROR_LEVEL;
+    WRITE_SOD('TimerCloseProbe repeated ' + STR(First) + ',' + STR(Code));
+END;
+IF Step = 6 THEN
+    First := GLOBAL_INT('PROBE_AFTER_CLOSE');
+    Second := GLOBAL_INT('PROBE_PULSES');
+    WRITE_SOD('TimerCloseProbe pulses ' + STR(First) + ',' + STR(Second));
+    MARQUEE_ERROR('TimerCloseProbe explicit error');
+    UI_MODELESS_CLOSE('ProbeControl');
+END;
+END_MACRO;
+
+$MACRO ProbeLateError;
+DEF_INT(Counter);
+Counter := 0;
+WHILE Counter < 100 DO
+    Counter := Counter + 1;
+END;
+Counter := 1 / 0;
+END_MACRO;

@@ -454,7 +454,7 @@ bool mrvmRunAssignedMacroForKey(unsigned short keyCode, unsigned short controlKe
 			mrvmLogCalculatorHotkeyState("vm-loaded-match", pressed, macroRef.displayName);
 			if (traceSnippetKey) mrLogMessage(("KEYDBG vm loaded binding match macro=" + macroRef.displayName).c_str());
 			executedMacroName = macroRef.displayName;
-			executeLoadedMacroWithConfiguredKeymapBatch(macroKey, std::string(), logLines);
+			executeLoadedMacroWithConfiguredKeymapBatch(macroKey, std::string(), logLines, logLines != nullptr);
 			return true;
 		}
 		return false;

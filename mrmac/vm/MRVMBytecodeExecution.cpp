@@ -245,7 +245,7 @@ void VirtualMachine::BytecodeExecution::run() {
 						bool restored = false;
 						vm.mClosureVariableNames.insert(varName);
 						if (mrvmExecSessionsReadClosureVariable(mrvmRuntimeKv(), vm.mClosureId, varName, value)) {
-							vm.variables[varName] = mrvmCoerceForStore(value, varType);
+							vm.variables[varName] = mrvmCoerceForStore(std::move(value), varType);
 							restored = true;
 						} else if (varType == TYPE_HASH)
 							vm.variables[varName] = mrvmMakeHash(vm.mHashStore->createHash());
@@ -256,7 +256,7 @@ void VirtualMachine::BytecodeExecution::run() {
 						bool restored = false;
 						vm.mSessionVariableNames.insert(varName);
 						if (mrvmExecSessionsReadSessionVariable(mrvmRuntimeKv(), currentExecutionSessionId(), varName, value)) {
-							vm.variables[varName] = mrvmCoerceForStore(value, varType);
+							vm.variables[varName] = mrvmCoerceForStore(std::move(value), varType);
 							restored = true;
 						} else if (varType == TYPE_HASH)
 							vm.variables[varName] = mrvmMakeHash(vm.mHashStore->createHash());
@@ -285,10 +285,15 @@ void VirtualMachine::BytecodeExecution::run() {
 					readCString(varName);
 					Value value = mrvmCoerceForStore(vm.pop(), targetType);
 					if (value.type == TYPE_STR) mrvmEnforceStringLength(value.s);
-					if (!MRVMSystemVariables::store(varName, value)) vm.variables[varName] = value;
-					if (!vm.mClosureId.empty() && vm.mClosureVariableNames.find(varName) != vm.mClosureVariableNames.end()) mrvmExecSessionsWriteClosureVariable(mrvmRuntimeKv(), vm.mClosureId, varName, value, *vm.mHashStore);
+					const Value *stored = &value;
+					if (!MRVMSystemVariables::store(varName, value)) {
+						Value &local = vm.variables[varName];
+						local = std::move(value);
+						stored = &local;
+					}
+					if (!vm.mClosureId.empty() && vm.mClosureVariableNames.find(varName) != vm.mClosureVariableNames.end()) mrvmExecSessionsWriteClosureVariable(mrvmRuntimeKv(), vm.mClosureId, varName, *stored, *vm.mHashStore);
 					else if (currentExecutionSessionId() != 0 && vm.mSessionVariableNames.find(varName) != vm.mSessionVariableNames.end())
-						mrvmExecSessionsWriteSessionVariable(mrvmRuntimeKv(), currentExecutionSessionId(), varName, value, *vm.mHashStore);
+						mrvmExecSessionsWriteSessionVariable(mrvmRuntimeKv(), currentExecutionSessionId(), varName, *stored, *vm.mHashStore);
 					if (vm.verboseLogging) vm.appendLogLine("Store variable: " + varName);
 				} break;
 				case OP_HASH_LOAD: {

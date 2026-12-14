@@ -17,6 +17,7 @@
 typedef struct {
 	char name[MAX_SYMBOL_NAME + 1];
 	int type;
+	int declaration;
 } SymbolEntry;
 
 typedef struct {
@@ -66,7 +67,6 @@ static int g_compiled_macro_count = 0;
 static char *g_compiled_macro_file_name = NULL;
 
 static char g_last_error[512];
-static int g_last_error_line = 0;
 
 typedef enum {
 	TOK_EOF = 0,
@@ -133,7 +133,9 @@ typedef enum {
 
 typedef struct {
 	TokenKind kind;
-	char *text;
+	const char *text;
+	char *overflow;
+	char storage[MAX_STRING_LITERAL + 1];
 	int ival;
 	double rval;
 	int line;
@@ -172,7 +174,6 @@ static void reset_code_buffer(void) {
 
 static void reset_error_state(void) {
 	g_last_error[0] = '\0';
-	g_last_error_line = 0;
 }
 
 static void reset_macro_context(void) {
@@ -316,7 +317,6 @@ void set_compile_error(int line, const char *msg) {
 
 	if (msg == NULL) msg = "Unknown compile error.";
 
-	g_last_error_line = line;
 
 	if (line > 0) snprintf(g_last_error, sizeof(g_last_error), "Line %d: %s", line, msg);
 	else
@@ -329,6 +329,18 @@ const char *get_last_compile_error(void) {
 
 void clear_symbols(void) {
 	g_symbol_count = 0;
+}
+
+static int symbol_position(const char *name) {
+	int first = 0;
+	int last = g_symbol_count;
+
+	while (first < last) {
+		int mid = first + (last - first) / 2;
+		if (strcasecmp(g_symbols[mid].name, name) < 0) first = mid + 1;
+		else last = mid;
+	}
+	return first;
 }
 
 int add_symbol(const char *name, int type) {
@@ -346,11 +358,10 @@ int add_symbol(const char *name, int type) {
 		return -1;
 	}
 
-	for (i = 0; i < g_symbol_count; i++) {
-		if (strcasecmp(g_symbols[i].name, name) == 0) {
-			set_compile_error(0, "Duplicate variable.");
-			return -1;
-		}
+	i = symbol_position(name);
+	if (i < g_symbol_count && strcasecmp(g_symbols[i].name, name) == 0) {
+		set_compile_error(0, "Duplicate variable.");
+		return -1;
 	}
 
 	if (g_symbol_count >= MAX_SYMBOLS) {
@@ -358,10 +369,11 @@ int add_symbol(const char *name, int type) {
 		return -1;
 	}
 
-	strncpy(g_symbols[g_symbol_count].name, name, MAX_SYMBOL_NAME);
-	g_symbols[g_symbol_count].name[MAX_SYMBOL_NAME] = '\0';
-	g_symbols[g_symbol_count].type = type;
-	g_symbol_count++;
+	/* Lookup returns the original declaration index even after ordered insertion. */
+	if (i < g_symbol_count) memmove(g_symbols + i + 1, g_symbols + i, (g_symbol_count - i) * sizeof(SymbolEntry));
+	memcpy(g_symbols[i].name, name, len + 1);
+	g_symbols[i].type = type;
+	g_symbols[i].declaration = g_symbol_count++;
 	return 0;
 }
 
@@ -369,15 +381,10 @@ int lookup_symbol(const char *name, int *out_type) {
 	int i;
 
 	if (name == NULL || *name == '\0') return -1;
-
-	for (i = 0; i < g_symbol_count; i++) {
-		if (strcasecmp(g_symbols[i].name, name) == 0) {
-			if (out_type != NULL) *out_type = g_symbols[i].type;
-			return i;
-		}
-	}
-
-	return -1;
+	i = symbol_position(name);
+	if (i == g_symbol_count || strcasecmp(g_symbols[i].name, name) != 0) return -1;
+	if (out_type != NULL) *out_type = g_symbols[i].type;
+	return g_symbols[i].declaration;
 }
 
 static char *xstrdup(const char *s) {
@@ -401,8 +408,29 @@ static int is_ident_part(int ch) {
 }
 
 static void token_free(Token *tok) {
-	free(tok->text);
+	if (tok->overflow != NULL) {
+		free(tok->overflow);
+		tok->overflow = NULL;
+	}
 	tok->text = NULL;
+}
+
+/* The parser owns one token. Only unbounded source spans need heap storage. */
+static char *token_span(Token *tok, const char *start, size_t len) {
+	char *text = tok->storage;
+	if (len >= sizeof(tok->storage)) {
+		tok->overflow = (char *)malloc(len + 1);
+		text = tok->overflow;
+		if (text == NULL) {
+			tok->kind = TOK_ERROR;
+			tok->text = "Out of memory.";
+			return NULL;
+		}
+	}
+	memcpy(text, start, len);
+	text[len] = '\0';
+	tok->text = text;
+	return text;
 }
 
 static void lexer_init(Lexer *lex, const char *source) {
@@ -486,7 +514,7 @@ static int lexer_try_heredoc(Lexer *lex, Token *tok) {
 	const char *line_start;
 	const char *q;
 	char marker[MAX_SYMBOL_NAME + 1];
-	char buffer[MAX_STRING_LITERAL + 1];
+	char *buffer = tok->storage;
 	size_t marker_len;
 	size_t out = 0;
 
@@ -500,7 +528,7 @@ static int lexer_try_heredoc(Lexer *lex, Token *tok) {
 	marker_len = (size_t)(marker_end - marker_start);
 	if (marker_len == 0 || marker_len > MAX_SYMBOL_NAME) {
 		tok->kind = TOK_ERROR;
-		tok->text = xstrdup("Heredoc marker too long.");
+		tok->text = "Heredoc marker too long.";
 		return 1;
 	}
 
@@ -522,12 +550,7 @@ static int lexer_try_heredoc(Lexer *lex, Token *tok) {
 			if (heredoc_line_terminates(line_start, marker, marker_len, &after_marker)) {
 				buffer[out] = '\0';
 				tok->kind = TOK_STRING_LITERAL;
-				tok->text = xstrdup(buffer);
-				if (tok->text == NULL) {
-					tok->kind = TOK_ERROR;
-					tok->text = xstrdup("Out of memory.");
-					return 1;
-				}
+				tok->text = buffer;
 				lex->p = after_marker;
 				if (*lex->p == '\r') ++lex->p;
 				if (*lex->p == '\n') {
@@ -541,7 +564,7 @@ static int lexer_try_heredoc(Lexer *lex, Token *tok) {
 		while (*lex->p != '\0') {
 			if (out >= MAX_STRING_LITERAL) {
 				tok->kind = TOK_ERROR;
-				tok->text = xstrdup("String constant too long.");
+				tok->text = "String constant too long.";
 				return 1;
 			}
 			buffer[out++] = *lex->p;
@@ -555,7 +578,7 @@ static int lexer_try_heredoc(Lexer *lex, Token *tok) {
 	}
 
 	tok->kind = TOK_ERROR;
-	tok->text = xstrdup("Premature end of file.");
+	tok->text = "Premature end of file.";
 	return 1;
 }
 
@@ -583,19 +606,19 @@ static void lexer_next(Lexer *lex, Token *tok) {
 	if (*lex->p == '$') {
 		if (strncasecmp(lex->p, "$MACRO_FILE", 11) == 0 && !is_ident_part((unsigned char)lex->p[11])) {
 			tok->kind = TOK_MACRO_FILE;
-			tok->text = xstrdup("$MACRO_FILE");
+			tok->text = "$MACRO_FILE";
 			lex->p += 11;
 			return;
 		}
 		if (strncasecmp(lex->p, "$MACRO", 6) == 0 && !is_ident_part((unsigned char)lex->p[6])) {
 			tok->kind = TOK_MACRO;
-			tok->text = xstrdup("$MACRO");
+			tok->text = "$MACRO";
 			lex->p += 6;
 			return;
 		}
 		if (strncasecmp(lex->p, "$CLOSURE", 8) == 0 && !is_ident_part((unsigned char)lex->p[8])) {
 			tok->kind = TOK_CLOSURE;
-			tok->text = xstrdup("$CLOSURE");
+			tok->text = "$CLOSURE";
 			lex->p += 8;
 			return;
 		}
@@ -603,14 +626,14 @@ static void lexer_next(Lexer *lex, Token *tok) {
 			char *endp;
 			tok->kind = TOK_INTEGER_LITERAL;
 			tok->ival = (int)strtol(lex->p + 1, &endp, 16);
-			tok->text = xstrdup("");
+			tok->text = "";
 			lex->p = endp;
 			return;
 		}
 	}
 
 	if (*lex->p == '\'') {
-		char buffer[MAX_STRING_LITERAL + 1];
+		char *buffer = tok->storage;
 		size_t out = 0;
 		++lex->p;
 		while (*lex->p != '\0') {
@@ -618,7 +641,7 @@ static void lexer_next(Lexer *lex, Token *tok) {
 				if (lex->p[1] == '\'') {
 					if (out >= MAX_STRING_LITERAL) {
 						tok->kind = TOK_ERROR;
-						tok->text = xstrdup("String constant too long.");
+						tok->text = "String constant too long.";
 						return;
 					}
 					buffer[out++] = '\'';
@@ -628,19 +651,19 @@ static void lexer_next(Lexer *lex, Token *tok) {
 				++lex->p;
 				buffer[out] = '\0';
 				tok->kind = TOK_STRING_LITERAL;
-				tok->text = xstrdup(buffer);
+				tok->text = buffer;
 				return;
 			}
 			if (*lex->p == '\n') lex->line++;
 			if (out >= MAX_STRING_LITERAL) {
 				tok->kind = TOK_ERROR;
-				tok->text = xstrdup("String constant too long.");
+				tok->text = "String constant too long.";
 				return;
 			}
 			buffer[out++] = *lex->p++;
 		}
 		tok->kind = TOK_ERROR;
-		tok->text = xstrdup("Premature end of file.");
+		tok->text = "Premature end of file.";
 		return;
 	}
 
@@ -671,14 +694,8 @@ static void lexer_next(Lexer *lex, Token *tok) {
 		}
 
 		len = (size_t)(q - lex->p);
-		text = (char *)malloc(len + 1);
-		if (text == NULL) {
-			tok->kind = TOK_ERROR;
-			tok->text = xstrdup("Out of memory.");
-			return;
-		}
-		memcpy(text, lex->p, len);
-		text[len] = '\0';
+		text = token_span(tok, lex->p, len);
+		if (text == NULL) return;
 		lex->p = q;
 
 		if (is_real) {
@@ -688,7 +705,6 @@ static void lexer_next(Lexer *lex, Token *tok) {
 			tok->kind = TOK_INTEGER_LITERAL;
 			tok->ival = (int)strtol(text, &endp, 10);
 		}
-		tok->text = text;
 		return;
 	}
 
@@ -719,15 +735,8 @@ static void lexer_next(Lexer *lex, Token *tok) {
 			++lex->p;
 
 		len = (size_t)(lex->p - start);
-		text = (char *)malloc(len + 1);
-		if (text == NULL) {
-			tok->kind = TOK_ERROR;
-			tok->text = xstrdup("Out of memory.");
-			return;
-		}
-		memcpy(text, start, len);
-		text[len] = '\0';
-		tok->text = text;
+		text = token_span(tok, start, len);
+		if (text == NULL) return;
 
 		tok->kind = TOK_IDENTIFIER;
 		slot = syntax_name_slot(text);
@@ -738,37 +747,37 @@ static void lexer_next(Lexer *lex, Token *tok) {
 
 	if (lex->p[0] == ':' && lex->p[1] == '=') {
 		tok->kind = TOK_ASSIGN;
-		tok->text = xstrdup(":=");
+		tok->text = ":=";
 		lex->p += 2;
 		return;
 	}
 	if (lex->p[0] == '<' && lex->p[1] == '>') {
 		tok->kind = TOK_NE;
-		tok->text = xstrdup("<>");
+		tok->text = "<>";
 		lex->p += 2;
 		return;
 	}
 	if (lex->p[0] == '<' && lex->p[1] == '<') {
 		tok->kind = TOK_SHL;
-		tok->text = xstrdup("<<");
+		tok->text = "<<";
 		lex->p += 2;
 		return;
 	}
 	if (lex->p[0] == '>' && lex->p[1] == '>') {
 		tok->kind = TOK_SHR;
-		tok->text = xstrdup(">>");
+		tok->text = ">>";
 		lex->p += 2;
 		return;
 	}
 	if (lex->p[0] == '<' && lex->p[1] == '=') {
 		tok->kind = TOK_LE;
-		tok->text = xstrdup("<=");
+		tok->text = "<=";
 		lex->p += 2;
 		return;
 	}
 	if (lex->p[0] == '>' && lex->p[1] == '=') {
 		tok->kind = TOK_GE;
-		tok->text = xstrdup(">=");
+		tok->text = ">=";
 		lex->p += 2;
 		return;
 	}
@@ -778,16 +787,9 @@ static void lexer_next(Lexer *lex, Token *tok) {
 			++q;
 		if (*q == '>') {
 			len = (size_t)(q - lex->p + 1);
-			text = (char *)malloc(len + 1);
-			if (text == NULL) {
-				tok->kind = TOK_ERROR;
-				tok->text = xstrdup("Out of memory.");
-				return;
-			}
-			memcpy(text, lex->p, len);
-			text[len] = '\0';
+			text = token_span(tok, lex->p, len);
+			if (text == NULL) return;
 			tok->kind = TOK_KEYSPEC;
-			tok->text = text;
 			lex->p = q + 1;
 			return;
 		}
@@ -796,94 +798,93 @@ static void lexer_next(Lexer *lex, Token *tok) {
 	switch (*lex->p) {
 		case '=':
 			tok->kind = TOK_EQ;
-			tok->text = xstrdup("=");
+			tok->text = "=";
 			++lex->p;
 			return;
 		case '<':
 			tok->kind = TOK_LT;
-			tok->text = xstrdup("<");
+			tok->text = "<";
 			++lex->p;
 			return;
 		case '>':
 			tok->kind = TOK_GT;
-			tok->text = xstrdup(">");
+			tok->text = ">";
 			++lex->p;
 			return;
 		case '+':
 			tok->kind = TOK_PLUS;
-			tok->text = xstrdup("+");
+			tok->text = "+";
 			++lex->p;
 			return;
 		case '-':
 			tok->kind = TOK_MINUS;
-			tok->text = xstrdup("-");
+			tok->text = "-";
 			++lex->p;
 			return;
 		case '*':
 			tok->kind = TOK_MULT;
-			tok->text = xstrdup("*");
+			tok->text = "*";
 			++lex->p;
 			return;
 		case '/':
 			tok->kind = TOK_DIV;
-			tok->text = xstrdup("/");
+			tok->text = "/";
 			++lex->p;
 			return;
 		case '&':
 			tok->kind = TOK_BAND;
-			tok->text = xstrdup("&");
+			tok->text = "&";
 			++lex->p;
 			return;
 		case '|':
 			tok->kind = TOK_BOR;
-			tok->text = xstrdup("|");
+			tok->text = "|";
 			++lex->p;
 			return;
 		case '^':
 			tok->kind = TOK_BXOR;
-			tok->text = xstrdup("^");
+			tok->text = "^";
 			++lex->p;
 			return;
 		case ',':
 			tok->kind = TOK_COMMA;
-			tok->text = xstrdup(",");
+			tok->text = ",";
 			++lex->p;
 			return;
 		case ';':
 			tok->kind = TOK_SEMICOLON;
-			tok->text = xstrdup(";");
+			tok->text = ";";
 			++lex->p;
 			return;
 		case ':':
 			tok->kind = TOK_COLON;
-			tok->text = xstrdup(":");
+			tok->text = ":";
 			++lex->p;
 			return;
 		case '(':
 			tok->kind = TOK_LPAREN;
-			tok->text = xstrdup("(");
+			tok->text = "(";
 			++lex->p;
 			return;
 		case ')':
 			tok->kind = TOK_RPAREN;
-			tok->text = xstrdup(")");
+			tok->text = ")";
 			++lex->p;
 			return;
 		case '[':
 			tok->kind = TOK_LBRACKET;
-			tok->text = xstrdup("[");
+			tok->text = "[";
 			++lex->p;
 			return;
 		case ']':
 			tok->kind = TOK_RBRACKET;
-			tok->text = xstrdup("]");
+			tok->text = "]";
 			++lex->p;
 			return;
 		default: {
-			char buf[64];
-			snprintf(buf, sizeof(buf), "Unexpected character: '%c'", *lex->p);
+			snprintf(tok->storage, sizeof(tok->storage), "Unexpected character: '%c'", *lex->p);
 			tok->kind = TOK_ERROR;
-			tok->text = xstrdup(buf);
+			tok->text = tok->storage;
 			++lex->p;
 			return;
 		}

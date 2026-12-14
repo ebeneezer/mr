@@ -447,6 +447,10 @@ void MREditorApp::handleEvent(TEvent &event) {
 					updateMacroBrainBlink();
 					return;
 				}
+				if (finishMacroModelessClose(event.message.infoPtr)) {
+					refreshEditorContext();
+					return;
+				}
 				TApplication::handleEvent(event);
 				return;
 			default:

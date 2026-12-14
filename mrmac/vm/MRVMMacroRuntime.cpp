@@ -448,10 +448,7 @@ void runMacroModelessCommand(const std::string &windowId, int, const MRMacroMode
 		std::string errorText;
 
 		owner.modelessWindowId = windowId;
-		if (!runMacroSpecByNameAsExecutionSessionForOwner(macroSpec.c_str(), owner, &session, &errorText, false)) {
-			setRuntimeErrorLevel(1001);
-			if (!errorText.empty()) static_cast<void>(mrvmUiMarquee(2, errorText));
-		}
+		if (!runMacroSpecByNameAsExecutionSessionForOwner(macroSpec.c_str(), owner, &session, &errorText)) setRuntimeErrorLevel(1001);
 	}
 }
 
@@ -593,7 +590,7 @@ bool uniqueMacroHasCurrentAttempt(const MacroRef &macroRef, const std::string &r
 	return recordedSeconds > modified.tv_sec || (recordedSeconds == modified.tv_sec && recordedNanoseconds >= modified.tv_nsec);
 }
 
-bool executeLoadedMacro(const std::string &macroKey, const std::string &paramPart, std::vector<std::string> *logSink) {
+bool executeLoadedMacro(const std::string &macroKey, const std::string &paramPart, std::vector<std::string> *logSink, bool verboseLogging) {
 	MacroRef macroRef;
 	LoadedMacroFile file;
 	VirtualMachine childVm;
@@ -638,10 +635,12 @@ bool executeLoadedMacro(const std::string &macroKey, const std::string &paramPar
 	writeLoadedMacroByKey(macroKey, macroRef);
 	noteUniqueMacroAttempt(macroRef, file);
 
+	childVm.setVerboseLogging(verboseLogging);
 	childVm.setExecutionSessionContext(currentExecutionSessionId());
 	if (macroRef.closureUnit) childVm.setClosureContext(macroRef.closureId);
 	childVm.executeAt(file.bytecode.data(), file.bytecode.size(), macroRef.entryOffset, paramPart, macroRef.displayName, false, childFirstRun);
 	if (logSink != nullptr) logSink->insert(logSink->end(), childVm.log.begin(), childVm.log.end());
+	else if (currentBackgroundEditSession() == nullptr) logMacroVmErrors(macroRef.displayName, childVm.log);
 	if (childDump) unloadMacroFromRegistry(macroKey);
 	else if (childTransient)
 		evictTransientFileImage(childFileKey);
@@ -653,7 +652,7 @@ bool executeLoadedMacro(const std::string &macroKey, const std::string &paramPar
 	return true;
 }
 
-bool executeLoadedMacroWithConfiguredKeymapBatch(const std::string &macroKey, const std::string &paramPart, std::vector<std::string> *logSink) {
+bool executeLoadedMacroWithConfiguredKeymapBatch(const std::string &macroKey, const std::string &paramPart, std::vector<std::string> *logSink, bool verboseLogging) {
 	MacroRef macroRef;
 	LoadedMacroFile file;
 	bool configuredKeymapBatch = false;
@@ -672,7 +671,7 @@ bool executeLoadedMacroWithConfiguredKeymapBatch(const std::string &macroKey, co
 	}
 	if (configuredKeymapBatch) mrvmBeginConfiguredKeymapBatch();
 	if (explicitBindingProjectionBatch) beginExplicitKeyBindingProjectionBatch();
-	const bool executed = executeLoadedMacro(macroKey, paramPart, logSink);
+	const bool executed = executeLoadedMacro(macroKey, paramPart, logSink, verboseLogging);
 	const bool keymapBatchComplete = !configuredKeymapBatch || mrvmEndConfiguredKeymapBatch(&keymapBatchError);
 	const bool projectionBatchComplete = !explicitBindingProjectionBatch || endExplicitKeyBindingProjectionBatch(projectionFailureContext, &projectionError);
 
@@ -736,7 +735,7 @@ bool executeRuntimeMacroSpec(const std::string &spec, std::vector<std::string> *
 		setRuntimeErrorLevel(5001);
 		return false;
 	}
-	return executeLoadedMacroWithConfiguredKeymapBatch(macroKey, paramPart, logLines);
+	return executeLoadedMacroWithConfiguredKeymapBatch(macroKey, paramPart, logLines, logLines != nullptr);
 }
 
 bool currentExecutingMacroSpecFromRuntimeStack(std::string &macroSpec) {

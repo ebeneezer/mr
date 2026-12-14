@@ -1079,7 +1079,7 @@ ui/MRBentoBox/MRBentoBoxFileCompare.o: ui/MRBentoBox/MRBentoBoxFileCompare.cpp u
 app/router/MRCommandRouterSearchMultiFileSession.o: app/router/MRCommandRouterSearchMultiFileSession.cpp ui/MRBentoBox/MRBentoBox.hpp
 ui/MRBentoBox/MRBentoBoxFileCompareView.o: ui/MRBentoBox/MRBentoBoxFileCompareView.cpp ui/MRBentoBox/MRBentoBox.hpp
 app/commands/MRWorkspaceCommands.o: app/commands/MRWorkspaceCommands.cpp ui/MRBentoBox/MRBentoBox.hpp
-app/commands/MRWindowFileOperations.o: app/commands/MRWindowFileOperations.cpp ui/MRBentoBox/MRBentoBox.hpp
+app/commands/MRWindowFileOperations.o: app/commands/MRWindowFileOperations.cpp ui/MRBentoBox/MRBentoBox.hpp ui/MREditWindow.hpp
 ui/MRBentoBox/MRBentoBox.o: ui/MRBentoBox/MRBentoBox.cpp ui/MRBentoBox/MRBentoBox.hpp ui/MRBentoBox/MRGdbTerminalPane.hpp app/services/MRGdbSession.hpp app/services/MRGdbMi.hpp ui/MREditWindow.hpp ui/widgets/MRDropList.hpp
 ui/MRBentoBox/MRBentoBoxDerivedProjection.o: ui/MRBentoBox/MRBentoBoxDerivedProjection.cpp ui/MRBentoBox/MRBentoBoxDerivedProjection.hpp coprocessor/MRCoprocessor.hpp outline/MROutlineModel.hpp ui/MRTextBufferModel.hpp ui/MRBentoBox/MRBentoBox.hpp
 ui/MRBentoBox/MRBentoBoxDiagnostics.o: ui/MRBentoBox/MRBentoBoxDiagnostics.cpp ui/MRBentoBox/MRBentoBox.hpp ui/MREditWindow.hpp ui/MRSidekickEditor.hpp config/settings/MRSettingsRuntime.hpp

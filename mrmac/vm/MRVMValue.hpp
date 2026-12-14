@@ -38,7 +38,7 @@ int mrvmArrayTypeForElementType(int elementType);
 int mrvmArrayElementTypeForArrayType(int arrayType);
 VirtualMachine::Value mrvmMakeArrayValue(int elementType);
 VirtualMachine::Value mrvmDefaultValueForType(int type);
-VirtualMachine::Value mrvmCoerceForStore(const VirtualMachine::Value &value, int targetType);
+VirtualMachine::Value mrvmCoerceForStore(VirtualMachine::Value value, int targetType);
 VirtualMachine::Value mrvmArrayReadValue(const VirtualMachine::Value &arrayValue, int index);
 void mrvmArrayWriteValue(VirtualMachine::Value &arrayValue, int index, const VirtualMachine::Value &value, MRVMHashStore &localStore, MRVMHashStore &globalStore);
 

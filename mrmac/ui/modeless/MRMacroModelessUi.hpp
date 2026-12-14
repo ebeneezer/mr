@@ -195,6 +195,7 @@ bool updateMacroModelessLogField(const std::string &windowId, const std::string 
 bool updateMacroModelessSelectField(const std::string &windowId, const std::string &fieldId, const std::string &value);
 bool commitMacroModelessCanvas(const std::string &windowId, const std::string &canvasId);
 bool closeMacroModelessWindow(const std::string &windowId);
+bool finishMacroModelessClose(void *timer);
 void refreshMacroModelessWindows();
 
 #endif
