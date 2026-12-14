@@ -19,6 +19,27 @@ bool containsNonWhitespace(std::string_view text) noexcept {
 		if (ch != ' ' && ch != '\t' && ch != '\r' && ch != '\n') return true;
 	return false;
 }
+
+std::string readParagraph(const MRTextBufferModel &model, MRTextBufferModel::Range &range) {
+	range.start = range.end = model.cursor();
+	while (range.start > 0) {
+		const std::size_t previous = model.lineStart(model.prevLine(range.start));
+		if (isBlankString(model.lineText(previous))) break;
+		range.start = previous;
+	}
+
+	std::string text;
+	for (std::size_t pos = range.start; pos < model.length();) {
+		const std::string line = model.lineText(pos);
+		if (isBlankString(line)) break;
+		if (!text.empty()) text.push_back('\n');
+		text += line;
+		pos = model.nextLine(pos);
+		// On a blank line the original selection can end inside its indent.
+		range.end = std::max(range.end, pos);
+	}
+	return text;
+}
 } // namespace
 
 bool MRFileEditor::formatParagraph(int rightMargin) {
@@ -32,62 +53,40 @@ std::string MRFileEditor::buildFormattedParagraphText(std::string_view paragraph
 bool MRFileEditor::formatParagraph(int leftMargin, int rightMargin) {
 	if (mReadOnly) return false;
 
-	std::size_t start = mBufferModel.cursor();
-	std::size_t end = start;
-	while (start > 0) {
-		std::size_t prevLineStart = mBufferModel.lineStart(mBufferModel.prevLine(start));
-		if (isBlankString(mBufferModel.lineText(prevLineStart))) break;
-		start = prevLineStart;
-	}
-	while (end < mBufferModel.length()) {
-		std::size_t nextLineStart = mBufferModel.nextLine(end);
-		if (isBlankString(mBufferModel.lineText(end))) break;
-		end = nextLineStart;
-	}
-	if (start == end) return true;
-
-	std::string paragraphText;
-	paragraphText.reserve(end - start);
-	std::size_t current = start;
-	while (current < end) {
-		std::string chunk = mBufferModel.document().lineText(current);
-		if (!paragraphText.empty()) paragraphText.push_back('\n');
-		paragraphText += chunk;
-		current = mBufferModel.document().nextLine(current);
-	}
+	MRTextBufferModel::Range range;
+	const std::string paragraphText = readParagraph(mBufferModel, range);
+	if (range.empty()) return true;
 	std::string formattedText = buildFormattedParagraphText(paragraphText, leftMargin, rightMargin);
 	if (formattedText.empty()) return true;
 
 	MRTextBufferModel::StagedTransaction transaction(mBufferModel.readSnapshot(), "format-paragraph");
-	transaction.replace(MRTextBufferModel::Range(start, end), formattedText);
-	return applyStagedTransaction(transaction, start, start, start, true).applied();
+	transaction.replace(range, formattedText);
+	return applyStagedTransaction(transaction, range.start, range.start, range.start, true).applied();
 }
 
 bool MRFileEditor::formatDocument(int leftMargin, int rightMargin) {
-	std::string formattedText;
-	const std::size_t length = mBufferModel.length();
-	const std::size_t cursor = mBufferModel.cursor();
-	std::size_t current = 0;
-
 	if (mReadOnly) return false;
-	while (current < length) {
-		if (isBlankString(mBufferModel.lineText(current))) {
+
+	const std::size_t cursor = mBufferModel.cursor();
+	std::string formattedText;
+	{
+		const MRTextBufferModel::ReadSnapshot snapshot = mBufferModel.readSnapshot();
+		mr::editor::SnapshotLineReader lines(snapshot, 0);
+		std::string paragraph;
+		while (lines.offset() < snapshot.length()) {
+			const std::string_view line = lines.next();
+			if (!isBlankString(line)) {
+				if (!paragraph.empty()) paragraph.push_back('\n');
+				paragraph.append(line);
+				continue;
+			}
+			if (!paragraph.empty()) {
+				formattedText += buildFormattedParagraphText(paragraph, leftMargin, rightMargin);
+				paragraph.clear();
+			}
 			formattedText.push_back('\n');
-			current = mBufferModel.nextLine(current);
-			continue;
 		}
-		std::string paragraphText;
-		const std::size_t paragraphStart = current;
-		std::size_t paragraphEnd = current;
-		while (paragraphEnd < length && !isBlankString(mBufferModel.lineText(paragraphEnd))) {
-			if (!paragraphText.empty()) paragraphText.push_back('\n');
-			paragraphText += mBufferModel.document().lineText(paragraphEnd);
-			paragraphEnd = mBufferModel.document().nextLine(paragraphEnd);
-		}
-		if (!formattedText.empty() && formattedText.back() != '\n') formattedText.push_back('\n');
-		formattedText += buildFormattedParagraphText(paragraphText, leftMargin, rightMargin);
-		current = paragraphEnd;
-		if (current == paragraphStart) break;
+		if (!paragraph.empty()) formattedText += buildFormattedParagraphText(paragraph, leftMargin, rightMargin);
 	}
 	return replaceWholeBuffer(formattedText, std::min(cursor, formattedText.size()));
 }
@@ -95,30 +94,12 @@ bool MRFileEditor::formatDocument(int leftMargin, int rightMargin) {
 bool MRFileEditor::justifyParagraph(int leftMargin, int rightMargin) {
 	if (mReadOnly) return false;
 
-	std::size_t start = mBufferModel.cursor();
-	std::size_t end = start;
-	std::string paragraphText;
-	while (start > 0) {
-		std::size_t prevLineStart = mBufferModel.lineStart(mBufferModel.prevLine(start));
-		if (isBlankString(mBufferModel.lineText(prevLineStart))) break;
-		start = prevLineStart;
-	}
-	while (end < mBufferModel.length()) {
-		std::size_t nextLineStart = mBufferModel.nextLine(end);
-		if (isBlankString(mBufferModel.lineText(end))) break;
-		end = nextLineStart;
-	}
-	if (start == end) return true;
-	paragraphText.reserve(end - start);
-	for (std::size_t current = start; current < end; current = mBufferModel.document().nextLine(current)) {
-		const std::string chunk = mBufferModel.document().lineText(current);
-
-		if (!paragraphText.empty()) paragraphText.push_back('\n');
-		paragraphText += chunk;
-	}
+	MRTextBufferModel::Range range;
+	const std::string paragraphText = readParagraph(mBufferModel, range);
+	if (range.empty()) return true;
 	std::string justifiedText = MRTextFormatting::justifyParagraphText(paragraphText, leftMargin, rightMargin);
 	if (justifiedText.empty()) return true;
-	return replaceRangeAndSelect(static_cast<uint>(start), static_cast<uint>(end), justifiedText.data(), static_cast<uint>(justifiedText.size()));
+	return replaceRangeAndSelect(static_cast<uint>(range.start), static_cast<uint>(range.end), justifiedText.data(), static_cast<uint>(justifiedText.size()));
 }
 
 bool MRFileEditor::prettifyBlockOrFile() {

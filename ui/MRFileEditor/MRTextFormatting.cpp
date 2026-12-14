@@ -6,21 +6,22 @@
 
 namespace {
 
-std::vector<std::string> splitWords(std::string_view text) {
-	std::vector<std::string> words;
-	std::string currentWord;
+bool isWordSeparator(unsigned char ch) noexcept {
+	if (ch >= ' ' && ch <= '~') return ch == ' ';
+	return std::isspace(ch) != 0;
+}
 
-	for (std::size_t i = 0; i <= text.length(); ++i) {
-		if (i == text.length() || std::isspace(static_cast<unsigned char>(text[i])) != 0) {
-			if (!currentWord.empty()) {
-				words.push_back(currentWord);
-				currentWord.clear();
-			}
-			continue;
-		}
-		currentWord.push_back(text[i]);
-	}
-	return words;
+std::string_view nextWord(std::string_view &text) noexcept {
+	std::size_t first = 0;
+	while (first < text.size() && isWordSeparator(text[first])) ++first;
+	text.remove_prefix(first);
+	if (text.empty()) return {};
+
+	std::size_t length = 1;
+	while (length < text.size() && !isWordSeparator(text[length])) ++length;
+	const std::string_view word = text.substr(0, length);
+	text.remove_prefix(length + (length < text.size() ? 1 : 0));
+	return word;
 }
 
 } // namespace
@@ -49,86 +50,60 @@ std::string MRTextFormatting::formatParagraphText(std::string_view paragraphText
 	const int safeRightMargin = std::max(safeLeftMargin, rightMargin);
 	const std::size_t indentWidth = static_cast<std::size_t>(safeLeftMargin - 1);
 	const std::size_t contentWidth = static_cast<std::size_t>(std::max(1, safeRightMargin - safeLeftMargin + 1));
-	const std::vector<std::string> words = splitWords(paragraphText);
-	std::string formattedText;
-	std::string currentLine;
-	std::size_t currentLineLength = 0;
+	std::string result;
+	result.reserve(paragraphText.size());
+	std::size_t used = 0;
 
-	if (words.empty()) return std::string();
-	for (const std::string &word : words) {
-		const std::size_t projectedLength = currentLine.empty() ? word.size() : currentLineLength + 1 + word.size();
-		if (!currentLine.empty() && projectedLength > contentWidth) {
-			if (!formattedText.empty()) formattedText.push_back('\n');
-			formattedText.append(indentWidth, ' ');
-			formattedText += currentLine;
-			currentLine = word;
-			currentLineLength = word.size();
-			continue;
+	for (;;) {
+		const std::string_view word = nextWord(paragraphText);
+		if (word.empty()) break;
+		if (used == 0 || used + 1 + word.size() > contentWidth) {
+			if (used != 0) result.push_back('\n');
+			result.append(indentWidth, ' ');
+			used = 0;
+		} else {
+			result.push_back(' ');
+			++used;
 		}
-		if (!currentLine.empty()) {
-			currentLine.push_back(' ');
-			++currentLineLength;
-		}
-		currentLine += word;
-		currentLineLength += word.size();
+		result.append(word);
+		used += word.size();
 	}
-	if (!currentLine.empty()) {
-		if (!formattedText.empty()) formattedText.push_back('\n');
-		formattedText.append(indentWidth, ' ');
-		formattedText += currentLine;
-	}
-	return formattedText;
+	return result;
 }
 
 std::string MRTextFormatting::justifyParagraphText(std::string_view paragraphText, int leftMargin, int rightMargin) {
 	const int safeLeftMargin = std::max(1, leftMargin);
 	const int safeRightMargin = std::max(safeLeftMargin, rightMargin);
 	const std::size_t indentWidth = static_cast<std::size_t>(safeLeftMargin - 1);
-	const std::size_t contentWidth = static_cast<std::size_t>(std::max(1, safeRightMargin - safeLeftMargin + 1));
-	const std::vector<std::string> words = splitWords(paragraphText);
-	std::vector<std::vector<std::string>> lines;
-	std::vector<std::string> currentLineWords;
-	std::size_t currentLineLength = 0;
-	std::string justifiedText;
+	const std::size_t contentWidth = static_cast<std::size_t>(safeRightMargin - safeLeftMargin + 1);
+	std::vector<std::string_view> line;
+	std::string result;
+	result.reserve(paragraphText.size());
+	std::string_view word = nextWord(paragraphText);
 
-	if (words.empty()) return std::string();
-	for (const std::string &word : words) {
-		const std::size_t projectedLength = currentLineWords.empty() ? word.size() : currentLineLength + 1 + word.size();
-		if (!currentLineWords.empty() && projectedLength > contentWidth) {
-			lines.push_back(currentLineWords);
-			currentLineWords.clear();
-			currentLineLength = 0;
+	while (!word.empty()) {
+		std::size_t wordBytes = 0;
+		line.clear();
+		do {
+			line.push_back(word);
+			wordBytes += word.size();
+			word = nextWord(paragraphText);
+		} while (!word.empty() && wordBytes + line.size() + word.size() <= contentWidth);
+
+		if (!result.empty()) result.push_back('\n');
+		result.append(indentWidth, ' ');
+		result.append(line.front());
+		const std::size_t gaps = line.size() - 1;
+		if (gaps == 0) continue;
+		// The final line keeps single spaces. Earlier lines distribute the
+		// remainder from left to right, using the original byte margins.
+		const std::size_t spaces = word.empty() ? gaps : contentWidth - wordBytes;
+		const std::size_t gap = spaces / gaps;
+		const std::size_t extra = spaces % gaps;
+		for (std::size_t i = 1; i < line.size(); ++i) {
+			result.append(gap + (i <= extra ? 1 : 0), ' ');
+			result.append(line[i]);
 		}
-		if (!currentLineWords.empty()) ++currentLineLength;
-		currentLineWords.push_back(word);
-		currentLineLength += word.size();
 	}
-	if (!currentLineWords.empty()) lines.push_back(currentLineWords);
-	for (std::size_t lineIndex = 0; lineIndex < lines.size(); ++lineIndex) {
-		const bool lastLine = lineIndex + 1 == lines.size();
-		std::size_t wordsLength = 0;
-		std::string line(indentWidth, ' ');
-
-		for (const std::string &word : lines[lineIndex])
-			wordsLength += word.size();
-		if (lastLine || lines[lineIndex].size() == 1) {
-			for (std::size_t i = 0; i < lines[lineIndex].size(); ++i) {
-				if (i != 0) line.push_back(' ');
-				line += lines[lineIndex][i];
-			}
-		} else {
-			const std::size_t gapCount = lines[lineIndex].size() - 1;
-			const std::size_t totalSpaces = contentWidth > wordsLength ? contentWidth - wordsLength : gapCount;
-			const std::size_t baseGap = totalSpaces / gapCount;
-			const std::size_t extraGap = totalSpaces % gapCount;
-
-			for (std::size_t i = 0; i < lines[lineIndex].size(); ++i) {
-				if (i != 0) line.append(baseGap + (i <= extraGap ? 1 : 0), ' ');
-				line += lines[lineIndex][i];
-			}
-		}
-		if (!justifiedText.empty()) justifiedText.push_back('\n');
-		justifiedText += line;
-	}
-	return justifiedText;
+	return result;
 }
