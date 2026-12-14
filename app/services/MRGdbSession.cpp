@@ -778,9 +778,18 @@ void handleMiRecord(GdbProcess &process, const MRGdbMiRecord &record, const mr::
 			MRGdbEvent event;
 			event.kind = MRGdbEventKind::Threads;
 			mrGdbMiThreads(record.raw, event.threads);
+			// A stop can omit thread-id. MI list order does not identify the
+			// current thread. Preserve a live stop or explicit source selection.
+			const std::string requested = process.read("threadId").s;
+			const std::string current = mrGdbMiField(record.raw, "current-thread-id");
 			const MRGdbMiThread *selected = nullptr;
-			for (const MRGdbMiThread &thread : event.threads)
-				if (thread.id == process.read("threadId").s) selected = &thread;
+			for (const MRGdbMiThread &thread : event.threads) {
+				if (thread.id == requested) {
+					selected = &thread;
+					break;
+				}
+				if (thread.id == current) selected = &thread;
+			}
 			if (selected == nullptr && !event.threads.empty()) selected = &event.threads.front();
 			process.write("threadId", mrvmMakeString(selected != nullptr ? selected->id : std::string()));
 			if (selected != nullptr) {

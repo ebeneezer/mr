@@ -79,6 +79,7 @@ int main(int argc, char **argv) {
         }
         send(MRGdbCommandKind::ContinueExecution);
         std::vector<int> hits;
+        std::vector<std::string> hitThreads;
         const bool expectStep = !condition.empty() || !MRGdbSession::supportsBreakpointAssertions;
         bool stepped = false;
         for (std::size_t i = 0; i < 9; ++i) {
@@ -88,12 +89,18 @@ int main(int argc, char **argv) {
                 const std::vector<int> expected = condition.empty() ? std::vector<int>{1, 2, 3, 4} : std::vector<int>{3};
                 if (hits != expected || (expectStep && !stepped))
                     throw std::runtime_error("wrong hit sequence or missing source step");
+                // The driver calls once, joins a worker that calls twice, then calls again.
+                if (condition.empty() && (hitThreads[0] != hitThreads[3] || hitThreads[1] != hitThreads[2] ||
+                                          hitThreads[0] == hitThreads[1]))
+                    throw std::runtime_error("source pane did not follow the worker and return to the caller");
                 status = 0;
                 break;
             }
             if (stop.text == "breakpoint-hit" || stop.text == "end-stepping-range") {
                 waitFor([&] { return selected.stopGeneration == stop.stopGeneration && !selected.threadId.empty(); },
                         "MR did not publish the stopped thread context");
+                if (selected.variablesThreadId != selected.threadId || selected.watchesThreadId != selected.threadId)
+                    throw std::runtime_error("default variable or watch thread differs from the source thread");
             }
             if (stop.text == "end-stepping-range" && expectStep && !stepped &&
                 stop.file == source && stop.line != line && stop.line > 0) {
@@ -104,7 +111,8 @@ int main(int argc, char **argv) {
                 int ordinal = 0, value = 0, last = -1;
                 while (calls >> value) { ++ordinal; last = value; }
                 hits.push_back(ordinal);
-                std::cout << "HIT call=" << ordinal << " input=" << last << '\n';
+                hitThreads.push_back(selected.threadId);
+                std::cout << "HIT call=" << ordinal << " input=" << last << " thread=" << selected.threadId << '\n';
                 if (!condition.empty() && (ordinal != 3 || last != 48))
                     throw std::runtime_error("wrong thread or value at conditional stop");
                 if (expectStep && !stepped && ordinal == 3) {
