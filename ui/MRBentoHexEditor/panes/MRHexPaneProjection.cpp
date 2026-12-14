@@ -30,23 +30,26 @@ const ProjectionRoleDescriptor *projectionRoleDescriptor(MRHexPaneRole role) noe
 	return nullptr;
 }
 
-void formatByte(MRHexPaneRole role, unsigned char value, char *text, std::size_t textSize) noexcept {
-	if (text == nullptr || textSize == 0) return;
-	text[0] = '\0';
+// Projected cells are zero-initialized. Each destination is written once.
+void formatByte(MRHexPaneRole role, unsigned char value, MRHexPaneProjectedCell &cell) noexcept {
+	static constexpr char digits[] = "0123456789ABCDEF";
 	switch (role) {
 		case MRHexPaneRole::Hex:
-			std::snprintf(text, textSize, "%02X", static_cast<unsigned>(value));
+			cell.text[0] = digits[value >> 4];
+			cell.text[1] = digits[value & 15];
 			break;
 		case MRHexPaneRole::Decimal:
-			std::snprintf(text, textSize, "%03u", static_cast<unsigned>(value));
+			cell.text[0] = '0' + value / 100;
+			cell.text[1] = '0' + value / 10 % 10;
+			cell.text[2] = '0' + value % 10;
 			break;
 		case MRHexPaneRole::Octal:
-			std::snprintf(text, textSize, "%03o", static_cast<unsigned>(value));
+			cell.text[0] = '0' + (value >> 6);
+			cell.text[1] = '0' + ((value >> 3) & 7);
+			cell.text[2] = '0' + (value & 7);
 			break;
 		case MRHexPaneRole::Binary:
-			if (textSize < 9) return;
-			for (int bit = 7; bit >= 0; --bit) text[7 - bit] = (value & (1u << bit)) != 0 ? '1' : '0';
-			text[8] = '\0';
+			for (int bit = 7; bit >= 0; --bit) cell.text[7 - bit] = '0' + ((value >> bit) & 1);
 			break;
 		case MRHexPaneRole::Strings:
 		case MRHexPaneRole::Inspector:
@@ -215,23 +218,19 @@ std::shared_ptr<const MRHexPaneProjectionPayload> mrBuildHexPaneProjection(const
 		                                      : recordStart + key.firstColumn;
 
 		std::snprintf(projection->rows[row].offsetText, sizeof(projection->rows[row].offsetText), "%08zx", displayOffset);
-		for (std::size_t column = 0; column < columnCount; ++column) {
+		if (displayOffset >= key.documentLength || key.firstColumn >= key.recordLength) continue;
+		const std::size_t visible = std::min({columnCount, key.recordLength - key.firstColumn, key.documentLength - displayOffset});
+		for (std::size_t column = 0; column < visible; ++column) {
 			if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) return std::shared_ptr<const MRHexPaneProjectionPayload>();
 			MRHexPaneProjectedCell &cell = projection->cells[row * columnCount + column];
-			const std::size_t recordColumn = column > std::numeric_limits<std::size_t>::max() - key.firstColumn
-			                                     ? std::numeric_limits<std::size_t>::max()
-			                                     : key.firstColumn + column;
-			const bool offsetValid = recordStart < key.documentLength && recordColumn < key.recordLength && recordColumn < key.documentLength - recordStart;
-			const std::size_t offset = offsetValid ? recordStart + recordColumn : key.documentLength;
-
-			if (!offsetValid || offset >= key.documentLength) continue;
+			const std::size_t offset = displayOffset + column;
 			if (key.role == MRHexPaneRole::Strings) {
-				const MRHexStringCell stringCell = mrHexStringCellAt(snapshot, offset);
+				const MRHexStringCell stringCell = mrHexStringCellAt(snapshot, offset, false);
 
 				std::memcpy(cell.text, stringCell.text, sizeof(stringCell.text));
 				if (stringCell.kind != MRHexStringSpanKind::Hidden) projection->hasVisibleString = true;
 			} else
-				formatByte(key.role, static_cast<unsigned char>(snapshot.charAt(offset)), cell.text, sizeof(cell.text));
+				formatByte(key.role, static_cast<unsigned char>(snapshot.charAt(offset)), cell);
 		}
 	}
 	return projection;

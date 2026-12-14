@@ -77,15 +77,23 @@ bool nextBofLineIndexGap(const std::vector<LineIndexOffsetSpan> &gaps, Offset cu
 	return false;
 }
 
-std::size_t estimatedLineIndexFromPrefix(Offset pos, Offset length, Offset indexedOffset, std::size_t indexedLine, std::size_t estimatedLineCount) noexcept {
-	if (length == 0 || pos == 0) return 0;
-	pos = std::min(pos, length);
+template <class Doc> std::size_t estimatedLineIndexFromPrefix(const Doc &doc, Offset pos, Offset indexedOffset, std::size_t indexedLine) noexcept {
+	// Both callers clamp pos and resolve the indexed prefix before reaching here.
+	// Keep local movement exact without scanning a distant jump on the UI thread.
+	constexpr Offset kLocalLineIndexBytes = 256 * 1024;
+	if (pos - indexedOffset <= kLocalLineIndexBytes) {
+		// A packet ending between CR and LF leaves the entire break to its successor.
+		if (indexedOffset > 0 && doc.charAt(indexedOffset - 1) == '\r' && doc.charAt(indexedOffset) == '\n') --indexedOffset;
+		return indexedLine + piecewiseCountLineBreaksInRange(doc, indexedOffset, pos);
+	}
+
+	const std::size_t estimatedLineCount = doc.estimatedLineCount();
 	std::size_t estimate = 0;
 	if (indexedOffset > 0 && indexedLine > 0) {
 		const long double density = static_cast<long double>(indexedLine) / static_cast<long double>(indexedOffset);
-		estimate = indexedLine + static_cast<std::size_t>(static_cast<long double>(pos > indexedOffset ? pos - indexedOffset : 0) * density);
+		estimate = indexedLine + static_cast<std::size_t>(static_cast<long double>(pos - indexedOffset) * density);
 	} else
-		estimate = static_cast<std::size_t>((static_cast<long double>(pos) * std::max<std::size_t>(estimatedLineCount, 1)) / static_cast<long double>(length));
+		estimate = static_cast<std::size_t>((static_cast<long double>(pos) * std::max<std::size_t>(estimatedLineCount, 1)) / static_cast<long double>(doc.length()));
 	return std::min(estimate, std::max<std::size_t>(estimatedLineCount, 1) - 1);
 }
 
@@ -353,7 +361,7 @@ std::size_t ReadSnapshot::lineIndex(Offset pos) const noexcept {
 std::size_t ReadSnapshot::estimatedLineIndex(Offset pos) const noexcept {
 	pos = clampOffset(pos);
 	if (hasEditedLineStartIndex() || mLazyLineIndexComplete || pos <= mLazyIndexedOffset) return lineIndex(pos);
-	return estimatedLineIndexFromPrefix(pos, mLength, mLazyIndexedOffset, mLazyIndexedLine, estimatedLineCount());
+	return estimatedLineIndexFromPrefix(*this, pos, mLazyIndexedOffset, mLazyIndexedLine);
 }
 
 Offset ReadSnapshot::lineStartByIndex(std::size_t index) const noexcept {
@@ -504,23 +512,16 @@ void ReadSnapshot::ensureLazyIndexComplete() const noexcept {
 		advanceLazyIndexByStride();
 }
 
-std::string ReadSnapshot::pieceText(const Piece &piece) const {
-	if (piece.source == BufferKind::Original) {
-		if (mMappedOriginal.mapped()) return mMappedOriginal.sliceText(piece.span);
-		if (mOriginalBuffer != nullptr) return mOriginalBuffer->substr(piece.span.start, piece.span.length);
-		return std::string();
-	}
-	return mAddBuffer != nullptr ? mAddBuffer->substr(piece.span.start, piece.span.length) : std::string();
-}
-
 void ReadSnapshot::ensureMaterialized() const noexcept {
 	if (!mCacheDirty) return;
 
 	mMaterializedText.clear();
 	mMaterializedText.reserve(mLength);
-	if (mPieces != nullptr)
-		for (std::size_t i = 0; i < mPieces->size(); ++i)
-			mMaterializedText += pieceText((*mPieces)[i]);
+	const std::size_t count = pieceCount();
+	for (std::size_t i = 0; i < count; ++i) {
+		const PieceChunkView chunk = pieceChunk(i);
+		if (chunk.length != 0) mMaterializedText.append(chunk.data, chunk.length);
+	}
 	mCacheDirty = false;
 }
 
@@ -685,7 +686,7 @@ std::size_t TextDocument::lineIndex(Offset pos) const noexcept {
 std::size_t TextDocument::estimatedLineIndex(Offset pos) const noexcept {
 	pos = clampOffset(pos);
 	if (hasEditedLineStartIndex() || mLazyLineIndexComplete || pos <= mLazyIndexedOffset) return lineIndex(pos);
-	return estimatedLineIndexFromPrefix(pos, mLength, mLazyIndexedOffset, mLazyIndexedLine, estimatedLineCount());
+	return estimatedLineIndexFromPrefix(*this, pos, mLazyIndexedOffset, mLazyIndexedLine);
 }
 
 Offset TextDocument::lineStartByIndex(std::size_t index) const noexcept {

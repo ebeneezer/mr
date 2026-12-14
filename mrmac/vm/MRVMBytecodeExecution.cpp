@@ -19,11 +19,13 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <iterator>
 #include <limits>
 #include <map>
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace mrvm_runtime;
@@ -67,11 +69,10 @@ unsigned char VirtualMachine::BytecodeExecution::readByte() {
 
 std::vector<VirtualMachine::Value> VirtualMachine::BytecodeExecution::popArguments(unsigned char count) {
 	if (vm.stack.size() < count) throw std::runtime_error("Stack underflow.");
-	std::vector<Value> args;
-	args.reserve(count);
-	for (unsigned char i = 0; i < count; ++i)
-		args.push_back(vm.pop());
-	std::reverse(args.begin(), args.end());
+	if (count == 0) return {};
+	const auto first = vm.stack.end() - count;
+	std::vector<Value> args(std::make_move_iterator(first), std::make_move_iterator(vm.stack.end()));
+	vm.stack.erase(first, vm.stack.end());
 	return args;
 }
 
@@ -218,21 +219,22 @@ void VirtualMachine::BytecodeExecution::run() {
 				case OP_PUSH_I: {
 					int val;
 					readInt(val);
-					vm.push(mrvmMakeInt(val));
+					vm.stack.push_back(mrvmMakeInt(val));
 					if (vm.verboseLogging) vm.appendLogLine("Push integer: " + std::to_string(val));
 				} break;
 				case OP_PUSH_R: {
 					double val;
 					readDouble(val);
-					vm.push(mrvmMakeReal(val));
+					vm.stack.push_back(mrvmMakeReal(val));
 					if (vm.verboseLogging) vm.appendLogLine("Push real: " + mrvmValueAsString(mrvmMakeReal(val)));
 				} break;
 				case OP_PUSH_S: {
-					std::string str;
-					readCString(str);
-					mrvmEnforceStringLength(str);
-					vm.push(mrvmMakeString(str));
-					if (vm.verboseLogging) vm.appendLogLine("Push string: " + str);
+					Value value;
+					value.type = TYPE_STR;
+					readCString(value.s);
+					mrvmEnforceStringLength(value.s);
+					vm.stack.push_back(std::move(value));
+					if (vm.verboseLogging) vm.appendLogLine("Push string: " + vm.stack.back().s);
 				} break;
 				case OP_DEF_VAR: {
 					std::string varName;
@@ -273,12 +275,8 @@ void VirtualMachine::BytecodeExecution::run() {
 					readCString(varName);
 
 					Value special = MRVMSystemVariables::load(varName, handled);
-					if (handled) vm.push(special);
-					else {
-						std::map<std::string, Value>::const_iterator it = vm.variables.find(varName);
-						if (it == vm.variables.end()) vm.variables[varName] = mrvmMakeInt(0);
-						vm.push(vm.variables[varName]);
-					}
+					if (handled) vm.stack.push_back(std::move(special));
+					else vm.stack.push_back(vm.variables[varName]);
 					if (vm.verboseLogging) vm.appendLogLine("Load variable: " + varName);
 				} break;
 				case OP_STORE_VAR: {
@@ -302,7 +300,7 @@ void VirtualMachine::BytecodeExecution::run() {
 					if (!mrvmIsStringLike(key)) throw std::runtime_error("type mismatch");
 					it = vm.variables.find(varName);
 					if (it == vm.variables.end() || it->second.type != TYPE_HASH) throw std::runtime_error("Invalid hash value.");
-					vm.push(mrvmHashReadValue(*vm.mHashStore, mrvmRuntimeKv().globalStore(), it->second, mrvmValueAsString(key)));
+					vm.stack.push_back(mrvmHashReadValue(*vm.mHashStore, mrvmRuntimeKv().globalStore(), it->second, mrvmValueAsString(key)));
 					if (vm.verboseLogging) vm.appendLogLine("Load hash value: " + varName);
 				} break;
 				case OP_HASH_LOAD_VALUE: {
@@ -312,7 +310,7 @@ void VirtualMachine::BytecodeExecution::run() {
 					hash = vm.pop();
 					if (hash.type != TYPE_HASH) throw std::runtime_error("Invalid hash value.");
 					if (!mrvmIsStringLike(key)) throw std::runtime_error("type mismatch");
-					vm.push(mrvmHashReadValue(*vm.mHashStore, mrvmRuntimeKv().globalStore(), hash, mrvmValueAsString(key)));
+					vm.stack.push_back(mrvmHashReadValue(*vm.mHashStore, mrvmRuntimeKv().globalStore(), hash, mrvmValueAsString(key)));
 					if (vm.verboseLogging) vm.appendLogLine("Load hash value from expression.");
 				} break;
 				case OP_HASH_STORE: {
@@ -355,7 +353,7 @@ void VirtualMachine::BytecodeExecution::run() {
 					if (index.type != TYPE_INT) throw std::runtime_error("type mismatch");
 					it = vm.variables.find(varName);
 					if (it == vm.variables.end() || !mrvmValueIsArrayType(it->second.type)) throw std::runtime_error("Invalid array value.");
-					vm.push(mrvmArrayReadValue(it->second, index.i));
+					vm.stack.push_back(mrvmArrayReadValue(it->second, index.i));
 					if (vm.verboseLogging) vm.appendLogLine("Load array value: " + varName);
 				} break;
 				case OP_ARRAY_LOAD_VALUE: {
@@ -364,7 +362,7 @@ void VirtualMachine::BytecodeExecution::run() {
 					index = vm.pop();
 					arrayValue = vm.pop();
 					if (index.type != TYPE_INT) throw std::runtime_error("type mismatch");
-					vm.push(mrvmArrayReadValue(arrayValue, index.i));
+					vm.stack.push_back(mrvmArrayReadValue(arrayValue, index.i));
 					if (vm.verboseLogging) vm.appendLogLine("Load array value from expression.");
 				} break;
 				case OP_ARRAY_STORE: {
@@ -417,15 +415,19 @@ void VirtualMachine::BytecodeExecution::run() {
 					Value b = vm.pop();
 					Value a = vm.pop();
 					if (mrvmIsStringLike(a) && mrvmIsStringLike(b)) {
-						std::string s = mrvmValueAsString(a) + mrvmValueAsString(b);
-						mrvmEnforceStringLength(s);
-						vm.push(mrvmMakeString(s));
+						Value result;
+						result.type = TYPE_STR;
+						result.s = a.type == TYPE_STR ? std::move(a.s) : mrvmCharToString(a.c);
+						if (b.type == TYPE_STR) result.s += b.s;
+						else if (b.c != 0) result.s += static_cast<char>(b.c);
+						mrvmEnforceStringLength(result.s);
+						vm.stack.push_back(std::move(result));
 					} else if (mrvmIsNumeric(a) && mrvmIsNumeric(b)) {
-						if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.push(mrvmMakeReal(mrvmValueAsReal(a) + mrvmValueAsReal(b)));
+						if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.stack.push_back(mrvmMakeReal(mrvmValueAsReal(a) + mrvmValueAsReal(b)));
 						else {
 							int result;
 							if (__builtin_add_overflow(a.i, b.i, &result)) throw std::runtime_error("Integer overflow.");
-							vm.push(mrvmMakeInt(result));
+							vm.stack.push_back(mrvmMakeInt(result));
 						}
 					} else
 						throw std::runtime_error(MRConstants::kErrorTypeMismatch);
@@ -434,22 +436,22 @@ void VirtualMachine::BytecodeExecution::run() {
 					Value b = vm.pop();
 					Value a = vm.pop();
 					if (!mrvmIsNumeric(a) || !mrvmIsNumeric(b)) throw std::runtime_error(MRConstants::kErrorTypeMismatch);
-					if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.push(mrvmMakeReal(mrvmValueAsReal(a) - mrvmValueAsReal(b)));
+					if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.stack.push_back(mrvmMakeReal(mrvmValueAsReal(a) - mrvmValueAsReal(b)));
 					else {
 						int result;
 						if (__builtin_sub_overflow(a.i, b.i, &result)) throw std::runtime_error("Integer overflow.");
-						vm.push(mrvmMakeInt(result));
+						vm.stack.push_back(mrvmMakeInt(result));
 					}
 				} break;
 				case OP_MUL: {
 					Value b = vm.pop();
 					Value a = vm.pop();
 					if (!mrvmIsNumeric(a) || !mrvmIsNumeric(b)) throw std::runtime_error(MRConstants::kErrorTypeMismatch);
-					if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.push(mrvmMakeReal(mrvmValueAsReal(a) * mrvmValueAsReal(b)));
+					if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.stack.push_back(mrvmMakeReal(mrvmValueAsReal(a) * mrvmValueAsReal(b)));
 					else {
 						int result;
 						if (__builtin_mul_overflow(a.i, b.i, &result)) throw std::runtime_error("Integer overflow.");
-						vm.push(mrvmMakeInt(result));
+						vm.stack.push_back(mrvmMakeInt(result));
 					}
 				} break;
 				case OP_DIV: {
@@ -457,10 +459,10 @@ void VirtualMachine::BytecodeExecution::run() {
 					Value a = vm.pop();
 					if (!mrvmIsNumeric(a) || !mrvmIsNumeric(b)) throw std::runtime_error(MRConstants::kErrorTypeMismatch);
 					if ((b.type == TYPE_REAL && b.r == 0.0) || (b.type == TYPE_INT && b.i == 0)) throw std::runtime_error("Division by zero.");
-					if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.push(mrvmMakeReal(mrvmValueAsReal(a) / mrvmValueAsReal(b)));
+					if (a.type == TYPE_REAL || b.type == TYPE_REAL) vm.stack.push_back(mrvmMakeReal(mrvmValueAsReal(a) / mrvmValueAsReal(b)));
 					else {
 						if (a.i == std::numeric_limits<int>::min() && b.i == -1) throw std::runtime_error("Integer overflow.");
-						vm.push(mrvmMakeInt(a.i / b.i));
+						vm.stack.push_back(mrvmMakeInt(a.i / b.i));
 					}
 				} break;
 				case OP_MOD: {
@@ -469,15 +471,15 @@ void VirtualMachine::BytecodeExecution::run() {
 					if (a.type != TYPE_INT || b.type != TYPE_INT) throw std::runtime_error(MRConstants::kErrorTypeMismatch);
 					if (b.i == 0) throw std::runtime_error("Modulo by zero.");
 					if (a.i == std::numeric_limits<int>::min() && b.i == -1) throw std::runtime_error("Integer overflow.");
-					vm.push(mrvmMakeInt(a.i % b.i));
+					vm.stack.push_back(mrvmMakeInt(a.i % b.i));
 				} break;
 				case OP_NEG: {
 					Value a = vm.pop();
 					if (!mrvmIsNumeric(a)) throw std::runtime_error(MRConstants::kErrorTypeMismatch);
-					if (a.type == TYPE_REAL) vm.push(mrvmMakeReal(-a.r));
+					if (a.type == TYPE_REAL) vm.stack.push_back(mrvmMakeReal(-a.r));
 					else {
 						if (a.i == std::numeric_limits<int>::min()) throw std::runtime_error("Integer overflow.");
-						vm.push(mrvmMakeInt(-a.i));
+						vm.stack.push_back(mrvmMakeInt(-a.i));
 					}
 				} break;
 				case OP_CMP_EQ:
@@ -512,21 +514,21 @@ void VirtualMachine::BytecodeExecution::run() {
 						default:
 							break;
 					}
-					vm.push(mrvmMakeInt(result));
+					vm.stack.push_back(mrvmMakeInt(result));
 				} break;
 				case OP_AND: {
 					Value b = vm.pop();
 					Value a = vm.pop();
-					vm.push(mrvmMakeInt((mrvmValueAsInt(a) != 0 && mrvmValueAsInt(b) != 0) ? 1 : 0));
+					vm.stack.push_back(mrvmMakeInt((mrvmValueAsInt(a) != 0 && mrvmValueAsInt(b) != 0) ? 1 : 0));
 				} break;
 				case OP_OR: {
 					Value b = vm.pop();
 					Value a = vm.pop();
-					vm.push(mrvmMakeInt((mrvmValueAsInt(a) != 0 || mrvmValueAsInt(b) != 0) ? 1 : 0));
+					vm.stack.push_back(mrvmMakeInt((mrvmValueAsInt(a) != 0 || mrvmValueAsInt(b) != 0) ? 1 : 0));
 				} break;
 				case OP_NOT: {
 					Value a = vm.pop();
-					vm.push(mrvmMakeInt(mrvmValueAsInt(a) == 0 ? 1 : 0));
+					vm.stack.push_back(mrvmMakeInt(mrvmValueAsInt(a) == 0 ? 1 : 0));
 				} break;
 				case OP_SHL: {
 					Value b = vm.pop();
@@ -534,36 +536,36 @@ void VirtualMachine::BytecodeExecution::run() {
 					const int count = mrvmValueAsInt(b);
 					if (count < 0 || count >= std::numeric_limits<unsigned int>::digits) throw std::runtime_error("Invalid shift count.");
 					const unsigned int bits = static_cast<unsigned int>(mrvmValueAsInt(a)) << count;
-					vm.push(mrvmMakeInt(static_cast<int>(bits)));
+					vm.stack.push_back(mrvmMakeInt(static_cast<int>(bits)));
 				} break;
 				case OP_SHR: {
 					Value b = vm.pop();
 					Value a = vm.pop();
 					const int count = mrvmValueAsInt(b);
 					if (count < 0 || count >= std::numeric_limits<unsigned int>::digits) throw std::runtime_error("Invalid shift count.");
-					vm.push(mrvmMakeInt(mrvmValueAsInt(a) >> count));
+					vm.stack.push_back(mrvmMakeInt(mrvmValueAsInt(a) >> count));
 				} break;
 				case OP_BIT_AND: {
 					Value b = vm.pop();
 					Value a = vm.pop();
-					vm.push(mrvmMakeInt(mrvmValueAsInt(a) & mrvmValueAsInt(b)));
+					vm.stack.push_back(mrvmMakeInt(mrvmValueAsInt(a) & mrvmValueAsInt(b)));
 				} break;
 				case OP_BIT_OR: {
 					Value b = vm.pop();
 					Value a = vm.pop();
-					vm.push(mrvmMakeInt(mrvmValueAsInt(a) | mrvmValueAsInt(b)));
+					vm.stack.push_back(mrvmMakeInt(mrvmValueAsInt(a) | mrvmValueAsInt(b)));
 				} break;
 				case OP_BIT_XOR: {
 					Value b = vm.pop();
 					Value a = vm.pop();
-					vm.push(mrvmMakeInt(mrvmValueAsInt(a) ^ mrvmValueAsInt(b)));
+					vm.stack.push_back(mrvmMakeInt(mrvmValueAsInt(a) ^ mrvmValueAsInt(b)));
 				} break;
 				case OP_INTRINSIC: {
 					std::string name;
 					readCString(name);
 					unsigned char argc = readByte();
 					std::vector<Value> args = popArguments(argc);
-					vm.push(intrinsics.apply(name, args));
+					vm.stack.push_back(intrinsics.apply(name, args));
 				} break;
 				case OP_VAL:
 				case OP_RVAL: {
@@ -593,7 +595,7 @@ void VirtualMachine::BytecodeExecution::run() {
 						} else
 							resultCode = errorPos;
 					}
-					vm.push(mrvmMakeInt(resultCode));
+					vm.stack.push_back(mrvmMakeInt(resultCode));
 				} break;
 				case OP_FIRST_GLOBAL:
 				case OP_NEXT_GLOBAL: {
@@ -608,11 +610,11 @@ void VirtualMachine::BytecodeExecution::run() {
 							std::map<std::string, GlobalEntry>::const_iterator it = session->globals.find(key);
 							if (it == session->globals.end()) continue;
 							vm.variables[targetVar] = mrvmMakeInt(it->second.type == TYPE_INT ? 1 : 0);
-							vm.push(mrvmMakeString(key));
+							vm.stack.push_back(mrvmMakeString(key));
 							goto handledGlobalEnum;
 						}
 						vm.variables[targetVar] = mrvmMakeInt(0);
-						vm.push(mrvmMakeString(""));
+						vm.stack.push_back(mrvmMakeString(""));
 						goto handledGlobalEnum;
 					}
 
@@ -626,12 +628,12 @@ void VirtualMachine::BytecodeExecution::run() {
 							setMacroGlobalEnumIndex(index);
 							if (!readRuntimeGlobalValueDirect(key, entry)) continue;
 							vm.variables[targetVar] = mrvmMakeInt(entry.type == TYPE_INT ? 1 : 0);
-							vm.push(mrvmMakeString(key));
+							vm.stack.push_back(mrvmMakeString(key));
 							goto handledGlobalEnum;
 						}
 					}
 					vm.variables[targetVar] = mrvmMakeInt(0);
-					vm.push(mrvmMakeString(""));
+					vm.stack.push_back(mrvmMakeString(""));
 				handledGlobalEnum:;
 				} break;
 				case OP_PROC_VAR: {

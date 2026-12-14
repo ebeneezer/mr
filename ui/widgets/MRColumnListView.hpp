@@ -54,7 +54,7 @@ class MRColumnListView : public TListBox {
 	void dispatchActivation();
 	[[nodiscard]] std::string buildDisplayRow(const Row &row, const std::vector<std::size_t> &widths) const;
 	void configureHorizontalScrollBar(std::size_t displayWidth);
-	TColorAttr colorForRow(short row);
+	TColorAttr colorForRow(RowStyle style, bool selected);
 
 	std::vector<Row> rowValues;
 	std::vector<std::string> displayRowValues;

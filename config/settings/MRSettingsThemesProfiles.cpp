@@ -66,43 +66,43 @@ struct ColorGroupDefinition {
 	std::size_t count;
 };
 
-static const MRColorSetupItem kWindowColorItems[] = {
+static constexpr MRColorSetupItem kWindowColorItems[] = {
     {"text", kPaletteBlueWindowText}, {"changed text", kMrPaletteChangedText}, {"highlighted text", kPaletteBlueWindowHighlight}, {"EOF marker", kMrPaletteEofMarker}, {"window border", kPaletteBlueWindowFrame}, {"Focused Window Border", kPaletteBlueWindowBold}, {"current line", kMrPaletteCurrentLine}, {"current line in block", kMrPaletteCurrentLineInBlock}, {"line numbers", kMrPaletteLineNumbers}, {"code folding", kMrPaletteCodeFolding}, {"code folding marker", kMrPaletteCodeFoldingMarker}, {"format ruler", kMrPaletteFormatRuler}, {"focused pane border", kMrPaletteFocusedPaneBorder}, {"diagnostic information", kMrPaletteDiagnosticInformation}, {"scrollbars", kMrPaletteEditorScrollBar},
 };
 
-static const MRColorSetupItem kMenuDialogColorItems[] = {
+static constexpr MRColorSetupItem kMenuDialogColorItems[] = {
     {"description of selectable menu element", kPaletteMenuDescription}, {"description of ghosted menu element", kPaletteMenuGhostedDescription}, {"hotkey of menu element", kPaletteMenuHotkey}, {"menu selector on selectable menu element", kPaletteMenuSelector}, {"menu selector on ghosted menu element", kPaletteMenuGhostedSelector}, {"description of buttons", kPaletteDialogButtonDescription}, {"hotkey on buttons", kPaletteDialogButtonHotkey}, {"button shadow", kPaletteDialogButtonShadow}, {"selected element in unfocussed listbox", kPaletteDialogListSelectedInactive}, {"element description in listbox", kPaletteDialogListNormal}, {"hotkeys on radio buttons & check boxes", kPaletteDialogClusterHotkey}, {"dialog selector", kPaletteDialogListFocused}, {"inactive radio buttons and checkboxes", kPaletteDialogInactiveClusterGray}, {"inactive dialog elements", kMrPaletteDialogInactiveElements}, {"dialog frame", kPaletteGrayDialogFrame}, {"dialog text", kPaletteGrayDialogText}, {"dialog background", kPaletteGrayDialogBackground}, {"element description in droplists", kMrPaletteDropListDescription}, {"selected element in unfocussed droplist", kMrPaletteDropListSelectedInactive}, {"default button", kPaletteDialogButtonDefault}, {"selected button", kPaletteDialogButtonSelected}, {"disabled button", kPaletteDialogButtonDisabled}, {"input line text", kPaletteDialogInputLineNormal}, {"selected text in input line", kPaletteDialogInputLineSelected}, {"input line arrows", kPaletteDialogInputLineArrows}, {"history arrow", kPaletteDialogHistoryArrow}, {"history sides", kPaletteDialogHistorySides}, {"Hotkeys on menu bar", kMrPaletteMenuBarHotkey}, {"spinner handles", kMrPaletteSpinnerHandles}, {"spinner display", kMrPaletteSpinnerDisplay}, {"focused spinner handles", kMrPaletteFocusedSpinnerHandles}, {"focused spinner display", kMrPaletteFocusedSpinnerDisplay},
 };
 
-static const MRColorSetupItem kHelpColorItems[] = {
+static constexpr MRColorSetupItem kHelpColorItems[] = {
     {"Help-Text", kPaletteHelpText}, {"help-Highlight", kPaletteHelpHighlight}, {"help-Chapter", kPaletteHelpChapter}, {"help-Border", kPaletteHelpFrame}, {"help-Link", kPaletteHelpHighlight}, {"help-F-keys", kPaletteHelpChapter}, {"help-attr-1", kPaletteHelpText}, {"help-attr-2", kPaletteHelpHighlight}, {"help-attr-3", kPaletteHelpChapter}, {"help-window controls", kPaletteHelpWindowControls},
 };
 
-static const MRColorSetupItem kOtherColorItems[] = {
+static constexpr MRColorSetupItem kOtherColorItems[] = {
     {"statusline", kMrPaletteStatusLine}, {"statusline bold", kMrPaletteStatusLineBold}, {"function descriptions on statusline", kMrPaletteStatusLineFunctionDescription}, {"function keys on statusline", kMrPaletteStatusLineFunctionKey}, {"error message", kMrPaletteMessageError}, {"message", kMrPaletteMessage}, {"warning message", kMrPaletteMessageWarning}, {"hero events", kMrPaletteMessageHero}, {"cursor position marker", kMrPaletteCursorPositionMarker}, {"desktop background", kMrPaletteDesktop}, {"virtual desktop marker", kMrPaletteVirtualDesktopMarker},
 };
 
-static const MRColorSetupItem kMiniMapColorItems[] = {
+static constexpr MRColorSetupItem kMiniMapColorItems[] = {
     {"normal", kMrPaletteMiniMapNormal}, {"viewport cursor", kMrPaletteMiniMapViewport}, {"changed", kMrPaletteMiniMapChanged}, {"find marker", kMrPaletteMiniMapFindMarker}, {"error marker", kMrPaletteMiniMapErrorMarker}, {"diagnostics", kMrPaletteMiniMapDiagnostics},
 };
 
-static const MRColorSetupItem kFileCompareMiniMapColorItems[] = {
+static constexpr MRColorSetupItem kFileCompareMiniMapColorItems[] = {
     {"normal", kMrPaletteFileCompareMiniMapNormal}, {"viewport cursor", kMrPaletteFileCompareMiniMapViewport}, {"changed", kMrPaletteFileCompareMiniMapChanged}, {"find marker", kMrPaletteFileCompareMiniMapFindMarker}, {"error marker", kMrPaletteFileCompareMiniMapErrorMarker},
     {"diff equal", kMrPaletteFileCompareMiniMapEqual}, {"diff missing", kMrPaletteFileCompareMiniMapMissing}, {"diff insert", kMrPaletteFileCompareMiniMapInsert}, {"diff offset", kMrPaletteFileCompareMiniMapOffset},
 };
 
-static const MRColorSetupItem kCodeColorItems[] = {
+static constexpr MRColorSetupItem kCodeColorItems[] = {
     {"comments", kMrPaletteCodeComments}, {"strings", kMrPaletteCodeStrings}, {"characters", kMrPaletteCodeCharacters}, {"numbers", kMrPaletteCodeNumbers}, {"keywords", kMrPaletteCodeKeywords}, {"types", kMrPaletteCodeTypes}, {"directives", kMrPaletteCodeDirectives}, {"functions", kMrPaletteCodeFunctions}, {"builtins", kMrPaletteCodeBuiltins}, {"constants", kMrPaletteCodeConstants}, {"operators", kMrPaletteCodeOperators}, {"brackets", kMrPaletteCodeBrackets}, {"delimiters", kMrPaletteCodeDelimiters}, {"sidekick editor text", kMrPaletteSidekickEditorText}, {"sidekick scrollbars", kMrPaletteSidekickScrollBar}, {"sidekick editor highlight", kMrPaletteSidekickEditorHighlight}, {"context menu", kMrPaletteContextMenu}, {"context menu selector", kMrPaletteContextMenuSelector}, {"snippet sidekick frame", kMrPaletteSnippetSidekickFrame}, {"snippet sidekick text", kMrPaletteSnippetSidekickText}, {"snippet placeholder", kMrPaletteSnippetPlaceholder}, {"snippet active placeholder", kMrPaletteSnippetActivePlaceholder}, {"snippet default text", kMrPaletteSnippetDefaultText}, {"outline file header", kMrPaletteOutlineFileHeader}, {"outline level 1", kMrPaletteOutlineLevel0}, {"outline level 2", kMrPaletteOutlineLevel1}, {"outline level 3", kMrPaletteOutlineLevel2}, {"outline level 4", kMrPaletteOutlineLevel3}, {"outline level 5", kMrPaletteOutlineLevel4}, {"outline level 6", kMrPaletteOutlineLevel5}, {"outline level 7", kMrPaletteOutlineLevel6}, {"outline level 8", kMrPaletteOutlineLevel7}, {"outline level 9", kMrPaletteOutlineLevel8}, {"outline level 10", kMrPaletteOutlineLevel9},
 };
 
-static const MRColorSetupItem kFileCompareColorItems[] = {
+static constexpr MRColorSetupItem kFileCompareColorItems[] = {
     {"text equal", kMrPaletteFileCompareTextEqual}, {"text missing", kMrPaletteFileCompareTextMissing}, {"text insert", kMrPaletteFileCompareTextInsert}, {"text offset", kMrPaletteFileCompareTextOffset},
     {"gutter equal", kMrPaletteFileCompareGutterEqual}, {"gutter missing", kMrPaletteFileCompareGutterMissing}, {"gutter insert", kMrPaletteFileCompareGutterInsert}, {"gutter offset", kMrPaletteFileCompareGutterOffset},
     {"bento border", kMrPaletteFileCompareBentoBorder}, {"pane border", kMrPaletteFileComparePaneBorder}, {"bento border bold", kMrPaletteFileCompareBentoBorderBold}, {"format ruler", kMrPaletteFileCompareFormatRuler},
     {"line numbers", kMrPaletteFileCompareLineNumbers}, {"focused pane border", kMrPaletteFileCompareFocusedPaneBorder},
 };
 
-static const MRColorSetupItem kDebuggerColorItems[] = {
+static constexpr MRColorSetupItem kDebuggerColorItems[] = {
 	{"breakpoint active", kMrPaletteDebuggerBreakpointActive}, {"breakpoint inactive", kMrPaletteDebuggerBreakpointInactive}, {"breakpoint unbound", kMrPaletteDebuggerBreakpointUnbound},
 	{"watchpoint active", kMrPaletteDebuggerWatchpointActive}, {"watchpoint inactive", kMrPaletteDebuggerWatchpointInactive}, {"watchpoint error", kMrPaletteDebuggerWatchpointError},
 	{"instruction pointer", kMrPaletteDebuggerInstructionPointer}, {"execution line", kMrPaletteDebuggerExecutionLine}, {"stack frame", kMrPaletteDebuggerStackFrame}, {"value changed", kMrPaletteDebuggerValueChanged},
@@ -160,7 +160,7 @@ static_assert(std::size(kCodeColorDefaults) == std::size(kCodeColorItems));
 static_assert(std::size(kFileCompareColorDefaults) == std::size(kFileCompareColorItems));
 static_assert(std::size(kDebuggerColorDefaults) == std::size(kDebuggerColorItems));
 
-static const ColorGroupDefinition kColorGroups[] = {
+static constexpr ColorGroupDefinition kColorGroups[] = {
 	{MRColorSetupGroup::Window, "WINDOW COLORS", "WINDOWCOLORS", kWindowColorItems, kWindowColorDefaults, std::size(kWindowColorItems)},
 	{MRColorSetupGroup::MenuDialog, "MENU / DIALOG COLORS", "MENUDIALOGCOLORS", kMenuDialogColorItems, kMenuDialogColorDefaults, std::size(kMenuDialogColorItems)},
 	{MRColorSetupGroup::Help, "HELP COLORS", "HELPCOLORS", kHelpColorItems, kHelpColorDefaults, std::size(kHelpColorItems)},
@@ -547,186 +547,95 @@ bool applyConfiguredColorSetupValue(const std::string &key, const std::string &v
 	return true;
 }
 
+namespace {
+
+struct ColorSlot {
+	MRColorSetupGroup group = MRColorSetupGroup::Window;
+	unsigned char position = 0;
+};
+
+// First declaration wins. The dialog variants below share the editable
+// menu/dialog colors, including the legacy TVision slots.
+constexpr std::array<ColorSlot, 256> buildColorSlots() {
+	std::array<ColorSlot, 256> slots{};
+	for (const ColorGroupDefinition &group : kColorGroups) {
+		for (std::size_t i = 0; i < group.count; ++i) {
+			ColorSlot &slot = slots[group.items[i].paletteIndex];
+			if (slot.position == 0) slot = {group.group, static_cast<unsigned char>(i + 1)};
+		}
+	}
+	slots[kPaletteMenuSelectedHotkey] = slots[kPaletteMenuHotkey];
+	slots[kPaletteGrayDialogFrameAccent] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteBlueDialogFrame] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteBlueDialogFrameAccent] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteCyanDialogFrame] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteCyanDialogFrameAccent] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteBlueDialogText] = slots[kPaletteGrayDialogText];
+	slots[kPaletteCyanDialogText] = slots[kPaletteGrayDialogText];
+	slots[kPaletteBlueDialogBackground] = slots[kPaletteGrayDialogBackground];
+	slots[kPaletteCyanDialogBackground] = slots[kPaletteGrayDialogBackground];
+	slots[kPaletteDialogListFrameLegacyPrimary] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteDialogListFrameLegacySecondary] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteDialogListFrameExtendedPrimary] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteDialogListFrameExtendedSecondary] = slots[kPaletteGrayDialogFrame];
+	slots[kPaletteDialogListNormalLegacy] = slots[kPaletteDialogListNormal];
+	slots[kPaletteDialogListFocusedLegacy] = slots[kPaletteDialogListFocused];
+	slots[kPaletteDialogListSelectedLegacy] = slots[kPaletteDialogListSelectedInactive];
+	slots[kPaletteDialogListTextLegacy] = slots[kPaletteGrayDialogText];
+	slots[kPaletteDialogListText] = slots[kPaletteGrayDialogText];
+	slots[kPaletteDialogInactiveClusterBlue] = slots[kPaletteDialogInactiveClusterGray];
+	slots[kPaletteDialogInactiveClusterCyan] = slots[kPaletteDialogInactiveClusterGray];
+	slots[kPaletteBlueDialogInputLineNormal] = slots[kPaletteDialogInputLineNormal];
+	slots[kPaletteCyanDialogInputLineNormal] = slots[kPaletteDialogInputLineNormal];
+	slots[kPaletteBlueDialogInputLineSelected] = slots[kPaletteDialogInputLineSelected];
+	slots[kPaletteCyanDialogInputLineSelected] = slots[kPaletteDialogInputLineSelected];
+	slots[kPaletteBlueDialogInputLineArrows] = slots[kPaletteDialogInputLineArrows];
+	slots[kPaletteCyanDialogInputLineArrows] = slots[kPaletteDialogInputLineArrows];
+	slots[kPaletteBlueDialogHistoryArrow] = slots[kPaletteDialogHistoryArrow];
+	slots[kPaletteCyanDialogHistoryArrow] = slots[kPaletteDialogHistoryArrow];
+	slots[kPaletteBlueDialogHistorySides] = slots[kPaletteDialogHistorySides];
+	slots[kPaletteCyanDialogHistorySides] = slots[kPaletteDialogHistorySides];
+	return slots;
+}
+
 bool colorSlotAttribute(const MRColorSetupSettings &configured, unsigned char paletteIndex, MRRgbColorAttribute &value) {
-	MRRgbColorAttribute dialogFrame;
-	MRRgbColorAttribute dialogText;
-	MRRgbColorAttribute dialogBackground;
-	MRRgbColorAttribute dialogInactiveCluster;
-	MRRgbColorAttribute dialogInactiveElements;
-	MRRgbColorAttribute dialogListNormal;
-	MRRgbColorAttribute dialogListFocused;
-	MRRgbColorAttribute dialogListSelected;
-	MRRgbColorAttribute dropListNormal;
-	MRRgbColorAttribute dropListSelected;
-	MRRgbColorAttribute inputLineNormal;
-	MRRgbColorAttribute inputLineSelected;
-	MRRgbColorAttribute inputLineArrows;
-	MRRgbColorAttribute historyArrow;
-	MRRgbColorAttribute historySides;
-
-	if (paletteIndex == kPaletteMenuSelectedHotkey) {
-		for (std::size_t i = 0; i < std::size(kMenuDialogColorItems); ++i)
-			if (kMenuDialogColorItems[i].paletteIndex == kPaletteMenuHotkey) {
-				value = configured.menuDialogColors[i];
-				return true;
-			}
-	}
-
-	for (std::size_t i = 0; i < std::size(kMenuDialogColorItems); ++i) {
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteGrayDialogFrame) dialogFrame = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteGrayDialogText) dialogText = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteGrayDialogBackground) dialogBackground = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogListNormal) dialogListNormal = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogListFocused) dialogListFocused = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogListSelectedInactive) dialogListSelected = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kMrPaletteDropListDescription) dropListNormal = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kMrPaletteDropListSelectedInactive) dropListSelected = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogInactiveClusterGray) dialogInactiveCluster = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kMrPaletteDialogInactiveElements) dialogInactiveElements = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogInputLineNormal) inputLineNormal = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogInputLineSelected) inputLineSelected = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogInputLineArrows) inputLineArrows = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogHistoryArrow) historyArrow = configured.menuDialogColors[i];
-		if (kMenuDialogColorItems[i].paletteIndex == kPaletteDialogHistorySides) historySides = configured.menuDialogColors[i];
-	}
-
-	switch (paletteIndex) {
-		case kPaletteGrayDialogFrame:
-		case kPaletteGrayDialogFrameAccent:
-		case kPaletteBlueDialogFrame:
-		case kPaletteBlueDialogFrameAccent:
-		case kPaletteCyanDialogFrame:
-		case kPaletteCyanDialogFrameAccent:
-			value = dialogFrame;
-			return true;
-		case kPaletteGrayDialogText:
-		case kPaletteBlueDialogText:
-		case kPaletteCyanDialogText:
-			value = dialogText;
-			return true;
-		case kPaletteGrayDialogBackground:
-		case kPaletteBlueDialogBackground:
-		case kPaletteCyanDialogBackground:
-			value = dialogBackground;
-			return true;
-		case kPaletteDialogListFrameLegacyPrimary:
-		case kPaletteDialogListFrameLegacySecondary:
-		case kPaletteDialogListFrameExtendedPrimary:
-		case kPaletteDialogListFrameExtendedSecondary:
-			value = dialogFrame;
-			return true;
-		case kPaletteDialogListNormalLegacy:
-		case kPaletteDialogListNormal:
-			value = dialogListNormal;
-			return true;
-		case kPaletteDialogListFocusedLegacy:
-		case kPaletteDialogListFocused:
-			value = dialogListFocused;
-			return true;
-		case kPaletteDialogListSelectedLegacy:
-		case kPaletteDialogListSelectedInactive:
-			value = dialogListSelected;
-			return true;
-		case kPaletteDialogListTextLegacy:
-		case kPaletteDialogListText:
-			value = dialogText;
-			return true;
-		case kMrPaletteDropListDescription:
-			value = dropListNormal;
-			return true;
-		case kMrPaletteDropListSelectedInactive:
-			value = dropListSelected;
-			return true;
-		case kPaletteDialogInactiveClusterGray:
-		case kPaletteDialogInactiveClusterBlue:
-		case kPaletteDialogInactiveClusterCyan:
-			value = dialogInactiveCluster;
-			return true;
-		case kMrPaletteDialogInactiveElements:
-			value = dialogInactiveElements;
-			return true;
-		case kPaletteDialogInputLineNormal:
-		case kPaletteBlueDialogInputLineNormal:
-		case kPaletteCyanDialogInputLineNormal:
-			value = inputLineNormal;
-			return true;
-		case kPaletteDialogInputLineSelected:
-		case kPaletteBlueDialogInputLineSelected:
-		case kPaletteCyanDialogInputLineSelected:
-			value = inputLineSelected;
-			return true;
-		case kPaletteDialogInputLineArrows:
-		case kPaletteBlueDialogInputLineArrows:
-		case kPaletteCyanDialogInputLineArrows:
-			value = inputLineArrows;
-			return true;
-		case kPaletteDialogHistoryArrow:
-		case kPaletteBlueDialogHistoryArrow:
-		case kPaletteCyanDialogHistoryArrow:
-			value = historyArrow;
-			return true;
-		case kPaletteDialogHistorySides:
-		case kPaletteBlueDialogHistorySides:
-		case kPaletteCyanDialogHistorySides:
-			value = historySides;
-			return true;
-		case kMrPaletteDesktop:
-			value = configured.otherColors[MRColorSetupSettings::kOtherCount - 2];
-			return true;
-		case kMrPaletteVirtualDesktopMarker:
-			value = configured.otherColors[MRColorSetupSettings::kOtherCount - 1];
-			return true;
-		default:
+	static constexpr auto slots = buildColorSlots();
+	const ColorSlot slot = slots[paletteIndex];
+	if (slot.position == 0) return false;
+	const std::size_t index = slot.position - 1;
+	switch (slot.group) {
+		case MRColorSetupGroup::Window:
+			value = configured.windowColors[index];
+			break;
+		case MRColorSetupGroup::MenuDialog:
+			value = configured.menuDialogColors[index];
+			break;
+		case MRColorSetupGroup::Help:
+			value = configured.helpColors[index];
+			break;
+		case MRColorSetupGroup::Other:
+			value = configured.otherColors[index];
+			break;
+		case MRColorSetupGroup::MiniMap:
+			value = configured.miniMapColors[index];
+			break;
+		case MRColorSetupGroup::FileCompareMiniMap:
+			value = configured.fileCompareMiniMapColors[index];
+			break;
+		case MRColorSetupGroup::Code:
+			value = configured.codeColors[index];
+			break;
+		case MRColorSetupGroup::FileCompare:
+			value = configured.fileCompareColors[index];
+			break;
+		case MRColorSetupGroup::Debugger:
+			value = configured.debuggerColors[index];
 			break;
 	}
-
-	for (std::size_t i = 0; i < std::size(kWindowColorItems); ++i)
-		if (kWindowColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.windowColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kMenuDialogColorItems); ++i)
-		if (kMenuDialogColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.menuDialogColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kHelpColorItems); ++i)
-		if (kHelpColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.helpColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kOtherColorItems); ++i)
-		if (kOtherColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.otherColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kMiniMapColorItems); ++i)
-		if (kMiniMapColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.miniMapColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kFileCompareMiniMapColorItems); ++i)
-		if (kFileCompareMiniMapColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.fileCompareMiniMapColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kCodeColorItems); ++i)
-		if (kCodeColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.codeColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kFileCompareColorItems); ++i)
-		if (kFileCompareColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.fileCompareColors[i];
-			return true;
-		}
-	for (std::size_t i = 0; i < std::size(kDebuggerColorItems); ++i)
-		if (kDebuggerColorItems[i].paletteIndex == paletteIndex) {
-			value = configured.debuggerColors[i];
-			return true;
-		}
-	return false;
+	return true;
 }
+
+} // namespace
 
 TColorAttr projectColorAttribute(const MRRgbColorAttribute &value, MRColorOutputMode mode) noexcept {
 	const TColorRGB foreground(value.foregroundRgb);

@@ -530,6 +530,16 @@ void activateMatch(MREditWindow *win, const SearchMatchEntry &match, const std::
 	rememberSingleSearchResultContext(win, pattern, options, match.start, end);
 }
 
+bool prepareSearchMatches(MREditWindow *win, const std::string &pattern, const MRSearchDialogOptions &options, EditorSearchMatches &matches) {
+	if (collectEditorSearchMatches(win, pattern, options, matches)) return true;
+	if (!matches.regexError.empty()) postSearchError("Invalid search pattern: " + matches.regexError);
+	else {
+		postDialogWarning(kNoMarkedBlockSelectedMessage);
+		clearSearchSelection(win);
+	}
+	return false;
+}
+
 bool performSearch(MREditWindow *win, const std::string &pattern, std::size_t startOffset, bool updateState, const MRSearchDialogOptions &options, bool showNotFoundMessage, bool *outWrapped = nullptr) {
 	MRFileEditor *editor = win != nullptr ? win->getEditor() : nullptr;
 	pcre2_code *code = nullptr;
@@ -604,33 +614,12 @@ bool handleSearchFindText() {
 		clearSearchSelection(win);
 		return true;
 	}
-	updateMiniMapFindMarkers(win, pattern, options);
 	if (options.mode == MRSearchMode::ListAll) {
-		pcre2_code *code = nullptr;
-		std::string regexError;
-		std::vector<SearchMatchEntry> matches;
+		EditorSearchMatches result;
 		std::size_t selectedIndex = 0;
-		std::string text = editor->snapshotText();
-		const std::string patternExpression = buildSearchPatternExpression(pattern, options.textType);
-		std::size_t rangeStart = 0;
-		std::size_t rangeEnd = text.size();
 
-		if (!compileSearchRegex(patternExpression, !options.caseSensitive, &code, regexError)) {
-			postSearchError("Invalid search pattern: " + regexError);
-			return true;
-		}
-		static_cast<void>(collectRegexMatches(text, code, matches));
-		pcre2_code_free(code);
-		if (options.restrictToMarkedBlock) {
-			rangeStart = std::min(editor->selectionStartOffset(), editor->selectionEndOffset());
-			rangeEnd = std::max(editor->selectionStartOffset(), editor->selectionEndOffset());
-			if (rangeStart >= rangeEnd) {
-				postDialogWarning(kNoMarkedBlockSelectedMessage);
-				clearSearchSelection(win);
-				return true;
-			}
-			matches.erase(std::remove_if(matches.begin(), matches.end(), [&](const SearchMatchEntry &entry) { return entry.start < rangeStart || entry.end > rangeEnd; }), matches.end());
-		}
+		if (!prepareSearchMatches(win, pattern, options, result)) return true;
+		const std::vector<SearchMatchEntry> &matches = result.entries;
 		if (matches.empty()) {
 			postSearchWarning("No match found.");
 			clearSearchSelection(win);
@@ -646,6 +635,7 @@ bool handleSearchFindText() {
 		return true;
 	}
 
+	updateMiniMapFindMarkers(win, pattern, options);
 	if (options.searchAllWindows && options.mode == MRSearchMode::StopFirst) {
 		std::vector<MREditWindow *> windows = allEditWindowsInZOrder();
 		auto it = std::find(windows.begin(), windows.end(), win);
@@ -766,9 +756,9 @@ bool handleSearchReplace() {
 		searchOptions.globalSearch = options.globalSearch;
 		searchOptions.restrictToMarkedBlock = options.restrictToMarkedBlock;
 		searchOptions.searchAllWindows = options.searchAllWindows;
-		updateMiniMapFindMarkers(win, pattern, searchOptions);
 
 		if (options.mode == MRSarMode::ReplaceFirst) {
+			updateMiniMapFindMarkers(win, pattern, searchOptions);
 			if (!performSearch(win, pattern, editor->cursorOffset(), false, searchOptions, true, nullptr)) return true;
 			start = editor->selectionStartOffset();
 			end = editor->selectionEndOffset();
@@ -781,40 +771,19 @@ bool handleSearchReplace() {
 			cursorTargetEnd = start + replacement.size();
 			replacedCount = 1;
 		} else {
-			pcre2_code *code = nullptr;
-			std::string regexError;
-			std::string text = editor->snapshotText();
-			std::vector<SearchMatchEntry> matches;
+			EditorSearchMatches result;
 			long long delta = 0;
-			const std::size_t initialCursor = editor->cursorOffset();
-			std::size_t rangeStart = 0;
-			std::size_t rangeEnd = text.size();
 			bool forceReplaceAll = options.mode == MRSarMode::ReplaceAll;
 			const bool forwardOrder = options.direction != MRSearchDirection::Backward;
 
-			if (!compileSearchRegex(buildSearchPatternExpression(pattern, options.textType), !options.caseSensitive, &code, regexError)) {
-				postSearchError("Invalid search pattern: " + regexError);
-				return true;
+			if (!prepareSearchMatches(win, pattern, searchOptions, result)) return true;
+			SearchRanges &matches = result.ranges;
+			if (!options.globalSearch) {
+				const std::size_t initialCursor = editor->cursorOffset();
+				matches.erase(std::remove_if(matches.begin(), matches.end(), [&](const auto &range) {
+					return forwardOrder ? range.first < initialCursor : range.first >= initialCursor;
+				}), matches.end());
 			}
-			static_cast<void>(collectRegexMatches(text, code, matches));
-			pcre2_code_free(code);
-			if (options.restrictToMarkedBlock) {
-				rangeStart = std::min(editor->selectionStartOffset(), editor->selectionEndOffset());
-				rangeEnd = std::max(editor->selectionStartOffset(), editor->selectionEndOffset());
-				if (rangeStart >= rangeEnd) {
-					postDialogWarning(kNoMarkedBlockSelectedMessage);
-					clearSearchSelection(win);
-					return true;
-				}
-			}
-			matches.erase(std::remove_if(matches.begin(), matches.end(),
-			                             [&](const SearchMatchEntry &entry) {
-				                             if (entry.start < rangeStart || entry.end > rangeEnd) return true;
-				                             if (options.globalSearch) return false;
-				                             if (options.direction == MRSearchDirection::Backward) return entry.start >= initialCursor;
-				                             return entry.start < initialCursor;
-			                             }),
-			              matches.end());
 			if (matches.empty()) {
 				postSearchWarning("No match found.");
 				clearSearchSelection(win);
@@ -822,13 +791,13 @@ bool handleSearchReplace() {
 			}
 			if (options.direction == MRSearchDirection::Backward) std::reverse(matches.begin(), matches.end());
 			for (std::size_t matchIndex = 0; matchIndex < matches.size(); ++matchIndex) {
-				const SearchMatchEntry &match = matches[matchIndex];
-				std::size_t currentStart = match.start;
-				std::size_t currentEnd = match.end;
+				const auto &match = matches[matchIndex];
+				std::size_t currentStart = match.first;
+				std::size_t currentEnd = match.second;
 
 				if (forwardOrder) {
-					currentStart = static_cast<std::size_t>(static_cast<long long>(match.start) + delta);
-					currentEnd = static_cast<std::size_t>(static_cast<long long>(match.end) + delta);
+					currentStart = static_cast<std::size_t>(static_cast<long long>(match.first) + delta);
+					currentEnd = static_cast<std::size_t>(static_cast<long long>(match.second) + delta);
 				}
 
 				if (!forceReplaceAll) {
@@ -861,17 +830,17 @@ bool handleSearchReplace() {
 					replacementRanges.reserve(matches.size() - matchIndex);
 					if (forwardOrder) {
 						for (std::size_t i = matchIndex; i < matches.size(); ++i) {
-							const SearchMatchEntry &pendingMatch = matches[i];
-							const std::size_t pendingStart = static_cast<std::size_t>(static_cast<long long>(pendingMatch.start) + delta);
-							const std::size_t pendingEnd = static_cast<std::size_t>(static_cast<long long>(pendingMatch.end) + delta);
+							const auto &pendingMatch = matches[i];
+							const std::size_t pendingStart = static_cast<std::size_t>(static_cast<long long>(pendingMatch.first) + delta);
+							const std::size_t pendingEnd = static_cast<std::size_t>(static_cast<long long>(pendingMatch.second) + delta);
 
 							replacementRanges.push_back(MRTextBufferModel::Range(pendingStart, pendingEnd));
-							if (i + 1 < matches.size()) batchDeltaBeforeLast += static_cast<long long>(replacement.size()) - static_cast<long long>(pendingMatch.end - pendingMatch.start);
+							if (i + 1 < matches.size()) batchDeltaBeforeLast += static_cast<long long>(replacement.size()) - static_cast<long long>(pendingMatch.second - pendingMatch.first);
 						}
 						cursorTargetStart = static_cast<std::size_t>(static_cast<long long>(replacementRanges.back().start) + batchDeltaBeforeLast);
 					} else {
 						for (std::size_t i = matches.size(); i > matchIndex; --i)
-							replacementRanges.push_back(MRTextBufferModel::Range(matches[i - 1].start, matches[i - 1].end));
+							replacementRanges.push_back(MRTextBufferModel::Range(matches[i - 1].first, matches[i - 1].second));
 						cursorTargetStart = replacementRanges.front().start;
 					}
 					if (!editor->replaceRangesAndCollapse(replacementRanges, replacement.data(), replacement.size())) {
@@ -890,7 +859,7 @@ bool handleSearchReplace() {
 				cursorTargetStart = currentStart;
 				cursorTargetEnd = currentStart + replacement.size();
 				++replacedCount;
-				if (forwardOrder) delta += static_cast<long long>(replacement.size()) - static_cast<long long>(match.end - match.start);
+				if (forwardOrder) delta += static_cast<long long>(replacement.size()) - static_cast<long long>(match.second - match.first);
 			}
 			if (replacedCount == 0) {
 				if (cancelledByUser) {

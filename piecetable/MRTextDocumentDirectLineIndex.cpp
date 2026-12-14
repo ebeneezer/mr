@@ -2,10 +2,69 @@
 
 #if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
 #include <emmintrin.h>
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+#include <arm_neon.h>
 #endif
 
 namespace mr {
 namespace editor {
+namespace {
+
+// Each set bit identifies the last byte of a line ending. The caller provides
+// one lookahead byte so CRLF also works across two consecutive blocks.
+inline unsigned int lineEndMask32(const char *data) noexcept {
+#if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
+	const __m128i first = _mm_loadu_si128(reinterpret_cast<const __m128i *>(data));
+	const __m128i second = _mm_loadu_si128(reinterpret_cast<const __m128i *>(data + 16));
+	const __m128i cr = _mm_set1_epi8('\r');
+	const __m128i lf = _mm_set1_epi8('\n');
+	// A saturated bias sets the high bit for every byte above CR.
+	const __m128i biased = _mm_adds_epu8(_mm_min_epu8(first, second), _mm_set1_epi8(128 - 14));
+	if (_mm_movemask_epi8(biased) == 0xffff) return 0;
+	const __m128i crFirst = _mm_cmpeq_epi8(first, cr);
+	const __m128i crSecond = _mm_cmpeq_epi8(second, cr);
+	const __m128i lfFirst = _mm_cmpeq_epi8(first, lf);
+	const __m128i lfSecond = _mm_cmpeq_epi8(second, lf);
+	const unsigned int crMask = static_cast<unsigned int>(_mm_movemask_epi8(crFirst)) | (static_cast<unsigned int>(_mm_movemask_epi8(crSecond)) << 16);
+	const unsigned int lfMask = static_cast<unsigned int>(_mm_movemask_epi8(lfFirst)) | (static_cast<unsigned int>(_mm_movemask_epi8(lfSecond)) << 16);
+	const unsigned int beforeLf = (lfMask >> 1) | (static_cast<unsigned int>(data[32] == '\n') << 31);
+	return lfMask | (crMask & ~beforeLf);
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+	const uint8x16_t first = vld1q_u8(reinterpret_cast<const uint8_t *>(data));
+	const uint8x16_t second = vld1q_u8(reinterpret_cast<const uint8_t *>(data + 16));
+	const uint8x16_t cr = vdupq_n_u8('\r');
+	const uint8x16_t lf = vdupq_n_u8('\n');
+	const uint8x16_t lfLow = vceqq_u8(first, lf);
+	const uint8x16_t lfHigh = vceqq_u8(second, lf);
+	const uint8x16_t low = vorrq_u8(lfLow, vbicq_u8(vceqq_u8(first, cr), vextq_u8(lfLow, lfHigh, 1)));
+	const uint8x16_t afterSecond = vld1q_u8(reinterpret_cast<const uint8_t *>(data + 17));
+	const uint8x16_t high = vorrq_u8(lfHigh, vbicq_u8(vceqq_u8(second, cr), vceqq_u8(afterSecond, lf)));
+	const uint8x16_t bits = {1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128};
+	const uint8x16_t pairs = vpaddq_u8(vandq_u8(low, bits), vandq_u8(high, bits));
+	const uint8x8_t groups = vpadd_u8(vget_low_u8(pairs), vget_high_u8(pairs));
+	return vget_lane_u32(vreinterpret_u32_u8(vpadd_u8(groups, groups)), 0);
+#else
+	unsigned int mask = 0;
+	for (unsigned int i = 0; i < 32; ++i)
+		if (data[i] == '\n' || (data[i] == '\r' && data[i + 1] != '\n')) mask |= 1u << i;
+	return mask;
+#endif
+}
+
+// A block can cross at most one checkpoint. A result of zero means none.
+inline Offset countBlockLines(unsigned int mask, std::size_t &lines) noexcept {
+	static_assert(lineindex::kLazyLineIndexStride >= 32);
+	const std::size_t first = lines + 1;
+	const std::size_t boundary = (lines / lineindex::kLazyLineIndexStride + 1) * lineindex::kLazyLineIndexStride;
+	lines += static_cast<std::size_t>(__builtin_popcount(mask));
+	if (lines < boundary) return 0;
+	for (std::size_t i = first; i < boundary; ++i)
+		mask &= mask - 1;
+	return static_cast<Offset>(__builtin_ctz(mask)) + 1;
+}
+
+} // namespace
+
 namespace lineindex {
 
 namespace {
@@ -34,11 +93,11 @@ inline std::size_t countLineBreaksScalar(const char *data, Offset length, bool &
 
 Offset directFindNextLineBreak(const char *data, Offset length, Offset start) noexcept {
 	if (data == nullptr || start >= length) return length;
+	Offset i = start;
 
 #if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
 	const __m128i cr = _mm_set1_epi8('\r');
 	const __m128i lf = _mm_set1_epi8('\n');
-	Offset i = start;
 
 	for (; i + 16 <= length; i += 16) {
 		const __m128i bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(data + i));
@@ -46,23 +105,34 @@ Offset directFindNextLineBreak(const char *data, Offset length, Offset start) no
 		const unsigned int mask = static_cast<unsigned int>(_mm_movemask_epi8(maskVec));
 		if (mask != 0) return i + static_cast<Offset>(__builtin_ctz(mask));
 	}
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+	const uint8x16_t cr = vdupq_n_u8('\r');
+	const uint8x16_t lf = vdupq_n_u8('\n');
+	if (length - i >= 16) {
+		for (Offset j = 0; j < 16; ++j)
+			if (isLineBreakByte(data[i + j])) return i + j;
+		i += 16;
+	}
+	for (; length - i >= 16; i += 16) {
+		const uint8x16_t bytes = vld1q_u8(reinterpret_cast<const uint8_t *>(data + i));
+		const uint8x16_t matches = vorrq_u8(vceqq_u8(bytes, cr), vceqq_u8(bytes, lf));
+		// Narrow each pair of byte masks to two nibbles in memory order.
+		const uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(matches), 4)), 0);
+		if (mask != 0) return i + static_cast<Offset>(__builtin_ctzll(mask) / 4);
+	}
+#endif
 	for (; i < length; ++i)
 		if (isLineBreakByte(data[i])) return i;
 	return length;
-#else
-	for (Offset i = start; i < length; ++i)
-		if (isLineBreakByte(data[i])) return i;
-	return length;
-#endif
 }
 
 Offset directFindPrevLineBreak(const char *data, Offset endExclusive) noexcept {
 	if (data == nullptr || endExclusive == 0) return static_cast<Offset>(-1);
+	Offset i = endExclusive;
 
 #if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
 	const __m128i cr = _mm_set1_epi8('\r');
 	const __m128i lf = _mm_set1_epi8('\n');
-	Offset i = endExclusive;
 
 	while (i >= 16) {
 		const Offset blockStart = i - 16;
@@ -75,14 +145,25 @@ Offset directFindPrevLineBreak(const char *data, Offset endExclusive) noexcept {
 		}
 		i = blockStart;
 	}
-	for (Offset j = i; j > 0; --j)
-		if (isLineBreakByte(data[j - 1])) return j - 1;
-	return static_cast<Offset>(-1);
-#else
-	for (Offset i = endExclusive; i > 0; --i)
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+	const uint8x16_t cr = vdupq_n_u8('\r');
+	const uint8x16_t lf = vdupq_n_u8('\n');
+	if (i >= 16) {
+		for (Offset j = 1; j <= 16; ++j)
+			if (isLineBreakByte(data[i - j])) return i - j;
+		i -= 16;
+	}
+	while (i >= 16) {
+		i -= 16;
+		const uint8x16_t bytes = vld1q_u8(reinterpret_cast<const uint8_t *>(data + i));
+		const uint8x16_t matches = vorrq_u8(vceqq_u8(bytes, cr), vceqq_u8(bytes, lf));
+		const uint64_t mask = vget_lane_u64(vreinterpret_u64_u8(vshrn_n_u16(vreinterpretq_u16_u8(matches), 4)), 0);
+		if (mask != 0) return i + static_cast<Offset>(15 - __builtin_clzll(mask) / 4);
+	}
+#endif
+	for (; i > 0; --i)
 		if (isLineBreakByte(data[i - 1])) return i - 1;
 	return static_cast<Offset>(-1);
-#endif
 }
 
 std::size_t directCountLineBreaksInRange(const char *data, Offset length, Offset start, Offset end) noexcept {
@@ -101,28 +182,42 @@ __attribute__((target_clones("default", "popcnt", "arch=x86-64-v3")))
 #endif
 std::size_t countLineBreaksChunk(const char *data, Offset length, bool &prevWasCR) noexcept {
 	if (data == nullptr || length == 0) return 0;
+	Offset i = 0;
+	std::size_t count = 0;
 #if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
 	const __m128i cr = _mm_set1_epi8('\r');
 	const __m128i lf = _mm_set1_epi8('\n');
-	const Offset width = 16;
-	Offset i = 0;
-	std::size_t count = 0;
-
-	for (; i + width <= length; i += width) {
+	unsigned int carry = prevWasCR;
+	for (; length - i >= 16; i += 16) {
 		const __m128i bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(data + i));
 		const unsigned int crMask = static_cast<unsigned int>(_mm_movemask_epi8(_mm_cmpeq_epi8(bytes, cr)));
 		const unsigned int lfMask = static_cast<unsigned int>(_mm_movemask_epi8(_mm_cmpeq_epi8(bytes, lf)));
-		unsigned int lfNotAfterCr = lfMask & ~(crMask << 1);
-		if (prevWasCR) lfNotAfterCr &= ~1u;
-		count += static_cast<std::size_t>(__builtin_popcount(crMask));
-		count += static_cast<std::size_t>(__builtin_popcount(lfNotAfterCr));
-		prevWasCR = (crMask & (1u << 15)) != 0;
+		const unsigned int breaks = crMask | (lfMask & ~((crMask << 1) | carry));
+		count += static_cast<std::size_t>(__builtin_popcount(breaks));
+		carry = crMask >> 15;
 	}
-	count += countLineBreaksScalar(data + i, length - i, prevWasCR);
-	return count;
-#else
-	return countLineBreaksScalar(data, length, prevWasCR);
+	prevWasCR = carry != 0;
+#elif defined(__aarch64__) && defined(__ARM_NEON) && !defined(__AARCH64EB__)
+	const uint8x16_t cr = vdupq_n_u8('\r');
+	const uint8x16_t lf = vdupq_n_u8('\n');
+	uint8x16_t previous = vdupq_n_u8(prevWasCR ? 0xff : 0);
+	while (length - i >= 16) {
+		// An unsigned byte lane can accumulate at most 255 matches before reduction.
+		const Offset end = i + std::min<Offset>((length - i) / 16, 255) * 16;
+		uint8x16_t totals = vdupq_n_u8(0);
+		for (; i < end; i += 16) {
+			const uint8x16_t bytes = vld1q_u8(reinterpret_cast<const uint8_t *>(data + i));
+			const uint8x16_t crMask = vceqq_u8(bytes, cr);
+			const uint8x16_t lfMask = vceqq_u8(bytes, lf);
+			const uint8x16_t afterCr = vextq_u8(previous, crMask, 15);
+			totals = vsubq_u8(totals, vorrq_u8(crMask, vbicq_u8(lfMask, afterCr)));
+			previous = crMask;
+		}
+		count += vaddlvq_u8(totals);
+	}
+	prevWasCR = vgetq_lane_u8(previous, 15) != 0;
 #endif
+	return count + countLineBreaksScalar(data + i, length - i, prevWasCR);
 }
 
 void buildDirectInitialLineIndex(const char *data, Offset length, std::vector<LineIndexCheckpoint> &checkpoints, Offset &indexedOffset, std::size_t &indexedLine, std::size_t &totalLines) {
@@ -131,12 +226,25 @@ void buildDirectInitialLineIndex(const char *data, Offset length, std::vector<Li
 	indexedOffset = 0;
 	indexedLine = 0;
 
-	while (data != nullptr && indexedOffset < length) {
-		const Offset breakOffset = directFindNextLineBreak(data, length, indexedOffset);
+	if (data == nullptr) {
+		totalLines = 1;
+		return;
+	}
+	Offset cursor = 0;
+	for (; length - cursor > 32; cursor += 32) {
+		const unsigned int mask = lineEndMask32(data + cursor);
+		if (mask == 0) continue;
+		indexedOffset = cursor + 32 - static_cast<Offset>(__builtin_clz(mask));
+		const Offset checkpoint = countBlockLines(mask, indexedLine);
+		if (checkpoint != 0) checkpoints.emplace_back(cursor + checkpoint, indexedLine - indexedLine % kLazyLineIndexStride);
+	}
+	while (cursor < length) {
+		const Offset breakOffset = directFindNextLineBreak(data, length, cursor);
 		if (breakOffset >= length) break;
 		if (data[breakOffset] == '\r' && breakOffset + 1 < length && data[breakOffset + 1] == '\n') indexedOffset = breakOffset + 2;
 		else
 			indexedOffset = breakOffset + 1;
+		cursor = indexedOffset;
 		++indexedLine;
 		if ((indexedLine % kLazyLineIndexStride) == 0) checkpoints.push_back(LineIndexCheckpoint(indexedOffset, indexedLine));
 	}
@@ -203,7 +311,18 @@ class LineIndexSpanScanner {
 				}
 				nextCancelCheckOffset = absoluteCursor + static_cast<Offset>(256 * 1024);
 			}
-			const Offset searchEnd = std::min(length, cursor + static_cast<Offset>(256 * 1024));
+			const Offset searchEnd = std::min(length, nextCancelCheckOffset - globalOffset);
+			while (searchEnd - cursor > 32) {
+				const unsigned int mask = lineEndMask32(data + cursor);
+				if (mask != 0) {
+					const Offset checkpoint = countBlockLines(mask, packet.lineBreakCount);
+					if (checkpoint != 0) {
+						const std::size_t line = packet.lineBreakCount - packet.lineBreakCount % lineindex::kLazyLineIndexStride;
+						packet.checkpoints.emplace_back(globalOffset + cursor + checkpoint, line);
+					}
+				}
+				cursor += 32;
+			}
 			const Offset breakOffset = lineindex::directFindNextLineBreak(data, searchEnd, cursor);
 			if (breakOffset >= searchEnd) {
 				cursor = searchEnd;

@@ -9,6 +9,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 MRVMRuntimeKv &mrvmRuntimeKv() noexcept;
@@ -75,28 +76,28 @@ bool contains(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key) {
 
 int readInt(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key, int fallback = 0) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	const Value value = mrvmHashReadValue(store, store, parent, key);
+	Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return fallback;
 	return value.type == TYPE_INT ? value.i : fallback;
 }
 
 std::string readString(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key, const std::string &fallback = std::string()) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	const Value value = mrvmHashReadValue(store, store, parent, key);
-	return value.type == TYPE_STR ? value.s : fallback;
+	Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return fallback;
+	if (value.type != TYPE_STR) return fallback;
+	return std::move(value.s);
 }
 
 std::vector<std::string> readStringList(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 	std::vector<std::string> result;
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return result;
-	const Value value = mrvmHashReadValue(store, store, parent, key);
-	if (value.type != TYPE_STR_ARRAY) return result;
+	Value value;
+	if (!store.tryRead(parent.hashHandle, key, value) || value.type != TYPE_STR_ARRAY) return result;
 	result.reserve(value.arrayValues.size());
-	for (const Value &element : value.arrayValues)
-		if (element.type == TYPE_STR) result.push_back(element.s);
+	for (Value &element : value.arrayValues)
+		if (element.type == TYPE_STR) result.push_back(std::move(element.s));
 	return result;
 }
 
@@ -124,14 +125,13 @@ template <std::size_t Count>
 void readColorArray(MRVMRuntimeKv &runtimeKv, const Value &parent, const char *key, std::array<MRRgbColorAttribute, Count> &values) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return;
-	const Value stored = mrvmHashReadValue(store, store, parent, key);
-	if (stored.type != TYPE_INT_ARRAY || stored.arrayValues.size() != Count * 2) return;
-	for (const Value &element : stored.arrayValues)
-		if (element.type != TYPE_INT || element.i < 0 || element.i > 0xFFFFFF) return;
+	std::array<int, Count * 2> components;
+	if (!store.readIntArray(parent.hashHandle, key, components.data(), components.size())) return;
+	for (int component : components)
+		if (component < 0 || component > 0xFFFFFF) return;
 	for (std::size_t i = 0; i < Count; ++i) {
-		values[i].foregroundRgb = static_cast<std::uint32_t>(stored.arrayValues[i * 2].i);
-		values[i].backgroundRgb = static_cast<std::uint32_t>(stored.arrayValues[i * 2 + 1].i);
+		values[i].foregroundRgb = static_cast<std::uint32_t>(components[i * 2]);
+		values[i].backgroundRgb = static_cast<std::uint32_t>(components[i * 2 + 1]);
 	}
 }
 

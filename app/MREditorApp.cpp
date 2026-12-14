@@ -361,9 +361,12 @@ bool MREditorApp::showPreviousHelpTopic() {
 }
 
 void MREditorApp::handleApplicationEvent(TEvent &event) {
-	const std::size_t pendingResults = mr::coprocessor::globalCoprocessor().pendingResults();
-	mr::coprocessor::globalCoprocessor().pumpFor(pendingResults > 16 ? coprocessorBurstPumpBudget : coprocessorPumpBudget,
-	                                             mr::coprocessor::TaskKind::FoldWarmup);
+	mr::coprocessor::Coprocessor &workers = mr::coprocessor::globalCoprocessor();
+	const bool idleBroadcast = event.what == evBroadcast && event.message.command == cmCommandSetChanged && interactiveMouseCaptureDepth == 0;
+	const auto budget = workers.pendingResults() > 16 ? coprocessorBurstPumpBudget : coprocessorPumpBudget;
+	// TVision broadcasts command changes from idle(), immediately before
+	// the regular result pump. Keep the recursive dispatch short.
+	workers.pumpFor(idleBroadcast ? budget / 3 : budget, mr::coprocessor::TaskKind::FoldWarmup);
 	const ushort originalWhat = event.what;
 
 	if (event.what == evKeyState) {

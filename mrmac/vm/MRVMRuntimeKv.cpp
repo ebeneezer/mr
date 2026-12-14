@@ -22,50 +22,28 @@ const MRVMHashStore &MRVMRuntimeKv::globalStore() const noexcept {
 }
 
 Value MRVMRuntimeKv::ensureRoot(const std::string &name) {
-	Value runtimeRoot = makeGlobalHashValue(rootHandle);
-	const std::string key = upperKey(name);
-
-	if (mrvmHashContainsValue(store, store, runtimeRoot, key)) {
-		Value existing = mrvmHashReadValue(store, store, runtimeRoot, key);
-		if (existing.type == TYPE_HASH) return existing;
-	}
-
-	Value root = makeGlobalHashValue(store.createHash());
-	mrvmHashWriteValue(store, store, runtimeRoot, key, root);
-	return root;
+	return ensureChild(makeGlobalHashValue(rootHandle), upperKey(name));
 }
 
 bool MRVMRuntimeKv::findRoot(const std::string &name, Value &root) {
-	Value runtimeRoot = makeGlobalHashValue(rootHandle);
-	const std::string key = upperKey(name);
-
-	if (!mrvmHashContainsValue(store, store, runtimeRoot, key)) return false;
-	root = mrvmHashReadValue(store, store, runtimeRoot, key);
-	return root.type == TYPE_HASH;
+	return findChild(makeGlobalHashValue(rootHandle), upperKey(name), root);
 }
 
 Value MRVMRuntimeKv::ensureChild(const Value &parent, const std::string &key) {
-	if (mrvmHashContainsValue(store, store, parent, key)) {
-		Value child = mrvmHashReadValue(store, store, parent, key);
-		if (child.type == TYPE_HASH) return child;
-	}
-
-	Value child = makeGlobalHashValue(store.createHash());
+	Value child;
+	if (findChild(parent, key, child)) return child;
+	child = makeGlobalHashValue(store.createHash());
 	mrvmHashWriteValue(store, store, parent, key, child);
 	return child;
 }
 
 bool MRVMRuntimeKv::findChild(const Value &parent, const std::string &key, Value &child) {
-	if (!mrvmHashContainsValue(store, store, parent, key)) return false;
-	child = mrvmHashReadValue(store, store, parent, key);
-	return child.type == TYPE_HASH;
+	return store.tryRead(parent.hashHandle, key, child) && child.type == TYPE_HASH;
 }
 
 bool MRVMRuntimeKv::eraseChild(const Value &parent, const std::string &key) {
 	Value child;
-
-	if (!mrvmHashContainsValue(store, store, parent, key)) return false;
-	child = mrvmHashReadValue(store, store, parent, key);
+	if (!store.tryRead(parent.hashHandle, key, child)) return false;
 	mrvmHashEraseValue(store, store, parent, key);
 	store.eraseValueTrees(child, true);
 	return true;
@@ -78,7 +56,7 @@ Value MRVMRuntimeKv::replaceChild(const Value &parent, const std::string &key) {
 
 std::string MRVMRuntimeKv::upperKey(std::string value) {
 	for (char &c : value)
-		c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+		if (c < 'A' || c > 'Z') c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
 	return value;
 }
 

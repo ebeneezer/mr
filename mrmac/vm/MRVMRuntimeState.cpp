@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -28,8 +29,8 @@ int mrvmRuntimeStateInt(const char *branch, const std::string &key, int fallback
 	MRVMHashStore &store = runtimeKv.globalStore();
 	const Value parent = runtimeStateBranch(runtimeKv, branch);
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	const Value value = mrvmHashReadValue(store, store, parent, key);
+	Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return fallback;
 	return value.type == TYPE_INT ? value.i : fallback;
 }
 
@@ -59,9 +60,10 @@ std::string mrvmRuntimeStateString(const char *branch, const std::string &key, c
 	MRVMHashStore &store = runtimeKv.globalStore();
 	const Value parent = runtimeStateBranch(runtimeKv, branch);
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	const Value value = mrvmHashReadValue(store, store, parent, key);
-	return value.type == TYPE_STR ? value.s : fallback;
+	Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return fallback;
+	if (value.type != TYPE_STR) return fallback;
+	return std::move(value.s);
 }
 
 void mrvmStoreRuntimeStateString(const char *branch, const std::string &key, const std::string &value) {
@@ -78,8 +80,8 @@ std::vector<int> mrvmRuntimeStateIntList(const char *branch, const std::string &
 	const Value parent = runtimeStateBranch(runtimeKv, branch);
 	std::vector<int> values;
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return values;
-	const Value stored = mrvmHashReadValue(store, store, parent, key);
+	Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return values;
 	if (stored.type != TYPE_INT_ARRAY) return values;
 	values.reserve(stored.arrayValues.size());
 	for (const Value &value : stored.arrayValues)
@@ -106,12 +108,12 @@ std::vector<std::string> mrvmRuntimeStateStringList(const char *branch, const st
 	const Value parent = runtimeStateBranch(runtimeKv, branch);
 	std::vector<std::string> values;
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return values;
-	const Value stored = mrvmHashReadValue(store, store, parent, key);
+	Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return values;
 	if (stored.type != TYPE_STR_ARRAY) return values;
 	values.reserve(stored.arrayValues.size());
-	for (const Value &value : stored.arrayValues)
-		if (value.type == TYPE_STR) values.push_back(value.s);
+	for (Value &value : stored.arrayValues)
+		if (value.type == TYPE_STR) values.push_back(std::move(value.s));
 	return values;
 }
 
@@ -140,8 +142,8 @@ bool mrvmEraseRuntimeStateValue(const char *branch, const std::string &key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 	const Value parent = runtimeStateBranch(runtimeKv, branch);
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return false;
-	const Value value = mrvmHashReadValue(store, store, parent, key);
+	Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return false;
 	mrvmHashEraseValue(store, store, parent, key);
 	store.eraseValueTrees(value, true);
 	return true;

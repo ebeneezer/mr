@@ -410,22 +410,17 @@ void emitTerminalBell() {
 	static_cast<void>(::write(STDOUT_FILENO, "\a", 1));
 }
 
-bool collectCurrentLiveLogSearchMatches(std::string_view text, std::vector<SearchMatchEntry> &matches) {
+bool collectCurrentLiveLogSearchMatches(std::string_view text, SearchRanges &matches) {
 	std::string pattern;
 	MRSearchDialogOptions options;
 	pcre2_code *code = nullptr;
 	std::string regexError;
-	std::string chunkText;
 
 	currentSearchPatternSnapshot(pattern, options);
 	matches.clear();
 	if (pattern.empty() || text.empty()) return false;
 	if (!compileSearchRegex(buildSearchPatternExpression(pattern, options.textType), !options.caseSensitive, &code, regexError)) return false;
-	chunkText.assign(text.data(), text.size());
-	if (!collectRegexMatches(chunkText, code, matches)) {
-		pcre2_code_free(code);
-		return false;
-	}
+	collectRegexRanges(text, code, matches);
 	pcre2_code_free(code);
 	return !matches.empty();
 }
@@ -459,26 +454,26 @@ void appendMessageSegment(std::vector<mr::messageline::VisibleMessage::Segment> 
 	segments.push_back(std::move(segment));
 }
 
-std::vector<mr::messageline::VisibleMessage::Segment> liveLogSearchHitMessageSegments(MREditWindow *win, std::string_view text, const std::vector<SearchMatchEntry> &matches) {
+std::vector<mr::messageline::VisibleMessage::Segment> liveLogSearchHitMessageSegments(MREditWindow *win, std::string_view text, const SearchRanges &matches) {
 	std::vector<mr::messageline::VisibleMessage::Segment> segments;
 	std::size_t lineStart = 0;
 	std::size_t lineEnd = text.size();
 
 	if (matches.empty()) return segments;
-	lineStart = text.rfind('\n', matches.front().start);
+	lineStart = text.rfind('\n', matches.front().first);
 	if (lineStart == std::string_view::npos) lineStart = 0;
 	else
 		++lineStart;
-	lineEnd = text.find('\n', matches.front().start);
+	lineEnd = text.find('\n', matches.front().first);
 	if (lineEnd == std::string_view::npos) lineEnd = text.size();
 
 	appendMessageSegment(segments, mr::messageline::Kind::Info, liveLogSearchHitPrefix(win));
 	appendMessageSegment(segments, mr::messageline::Kind::Info, ": ");
 	std::size_t cursor = lineStart;
-	for (const SearchMatchEntry &match : matches) {
-		if (match.start < lineStart || match.start >= lineEnd) continue;
-		const std::size_t start = std::min(match.start, lineEnd);
-		const std::size_t end = std::min(match.end > match.start ? match.end : match.start + 1, lineEnd);
+	for (const auto &match : matches) {
+		if (match.first < lineStart || match.first >= lineEnd) continue;
+		const std::size_t start = std::min(match.first, lineEnd);
+		const std::size_t end = std::min(match.second > match.first ? match.second : match.first + 1, lineEnd);
 		if (start > cursor) appendMessageSegment(segments, mr::messageline::Kind::Info, text.substr(cursor, start - cursor));
 		if (end > start) appendMessageSegment(segments, mr::messageline::Kind::Warning, text.substr(start, end - start));
 		cursor = end;
@@ -487,7 +482,7 @@ std::vector<mr::messageline::VisibleMessage::Segment> liveLogSearchHitMessageSeg
 	return segments;
 }
 
-void reportLiveLogSearchHits(const std::vector<SearchMatchEntry> &matches, MREditWindow *win, std::string_view text) {
+void reportLiveLogSearchHits(const SearchRanges &matches, MREditWindow *win, std::string_view text) {
 	const MRLiveLogSettings settings = configuredLiveLogSettings();
 
 	if (matches.empty()) return;
@@ -682,13 +677,13 @@ void handleCoprocessorResult(const mr::coprocessor::Result &result) {
 			MREditWindow *win = findEditWindowByBufferId(static_cast<int>(targetBufferId));
 			if (win != nullptr) {
 				const MRLiveLogSettings liveLogSettings = configuredLiveLogSettings();
-				std::vector<SearchMatchEntry> searchMatches;
+				SearchRanges searchMatches;
 				std::vector<std::pair<std::size_t, std::size_t>> findRanges;
 
 				if (collectCurrentLiveLogSearchMatches(chunk->text, searchMatches)) {
 					findRanges.reserve(searchMatches.size());
-					for (const SearchMatchEntry &match : searchMatches)
-						if (match.end > match.start) findRanges.push_back({match.start, match.end});
+					for (const auto &match : searchMatches)
+						if (match.second > match.first) findRanges.push_back({match.first, match.second});
 				}
 				if (liveLogSettings.scrollDirection == MRLiveLogScrollDirection::Up) win->prependLogViewerText(chunk->text.c_str(), &findRanges);
 				else

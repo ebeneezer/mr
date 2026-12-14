@@ -841,6 +841,18 @@ class MRFileEditor : public TScroller {
 		}
 	};
 
+	// One palette per draw, including the gutter and all visible rows.
+	class DrawColors {
+		const MRColorSetupSettings settings = configuredColorSetupSettings();
+		const MRColorOutputMode mode = configuredColorOutputMode();
+
+	  public:
+		bool lookup(unsigned char slot, TColorAttr &value) const noexcept {
+			return colorSlotOverride(settings, slot, mode, value);
+		}
+		TColorAttr tokenColor(MRSyntaxToken token, TAttrPair pair) const noexcept;
+	};
+
 	using TextViewportGeometry = MRTextViewportLayout::Geometry;
 
 	TextViewportGeometry textViewportGeometryFor(const MREditSetupSettings &settings) const noexcept;
@@ -863,17 +875,17 @@ class MRFileEditor : public TScroller {
 
 	bool finalizeVisibleEditSetupPreview(const MREditSetupSettings &previousSettings, const std::string &errorPrefix);
 
-	void drawFormatRulerOverlay(const TextViewportGeometry &viewport, const MREditSetupSettings &settings);
+	void drawFormatRulerOverlay(const DrawColors &colors, const TextViewportGeometry &viewport, const MREditSetupSettings &settings);
 
 	bool editFormatRulerAtLocalPoint(TPoint local, ushort modifiers);
 
 	bool dragFormatRulerAtLocalPoint(TEvent &event, TPoint local);
 
-		void drawLineNumberGutter(TDrawBuffer &b, std::size_t lineNumber, bool showNumber, int drawX, int width, bool zeroFill, std::size_t lineIndex);
-		void drawFileCompareGutter(TDrawBuffer &b, int drawX, int width, std::size_t lineIndex);
-		void drawDebugGutter(TDrawBuffer &b, int drawX, int width, std::size_t lineIndex);
+		void drawLineNumberGutter(const DrawColors &colors, TDrawBuffer &b, std::size_t lineNumber, bool showNumber, int drawX, int width, bool zeroFill, std::size_t lineIndex);
+		void drawFileCompareGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineIndex);
+		void drawDebugGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineIndex);
 
-		void drawCodeFoldingGutter(TDrawBuffer &b, int drawX, int width, std::size_t lineStart, std::size_t lineIndex);
+		void drawCodeFoldingGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineStart, std::size_t lineIndex);
 
 	static const char *lineIndexWarmupTaskLabel() noexcept;
 
@@ -885,17 +897,12 @@ class MRFileEditor : public TScroller {
 
 	bool lineIntersectsDirtyRanges(std::size_t lineStart, std::size_t lineEnd) const noexcept;
 
-	bool findMarkerContainsOffset(std::size_t offset) const noexcept;
-	bool debuggerWatchpointActiveContainsOffset(std::size_t offset) const noexcept;
-	bool debuggerWatchpointInactiveContainsOffset(std::size_t offset) const noexcept;
-	bool debuggerWatchpointErrorContainsOffset(std::size_t offset) const noexcept;
-	bool debuggerVariableChangedContainsOffset(std::size_t offset) const noexcept;
 	bool debuggerBreakpointLineAt(std::size_t lineIndex, bool *asserted = nullptr) const noexcept;
 	bool debuggerBreakpointInactiveLineAt(std::size_t lineIndex) const noexcept;
 	bool debuggerBreakpointUnboundLineAt(std::size_t lineIndex) const noexcept;
 	unsigned char fileCompareLineKindAt(std::size_t lineIndex) const noexcept;
 
-	MRMiniMapRenderer::Palette resolveMiniMapPalette();
+	MRMiniMapRenderer::Palette resolveMiniMapPalette(const DrawColors &colors);
 
 	static bool ratioCellActive(int numerator, int denominator, int cellIndex, int cellCount) noexcept;
 
@@ -1025,7 +1032,6 @@ class MRFileEditor : public TScroller {
 
 	Boolean confirmSaveOrDiscardNamed();
 
-		TColorAttr tokenColor(MRSyntaxToken token, bool selected, TAttrPair pair) noexcept;
 
 		void refreshSyntaxContext();
 
@@ -1086,9 +1092,9 @@ class MRFileEditor : public TScroller {
 		void submitFoldPacket(FoldPacketState &packet, const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t totalLines, bool documentEndKnown);
 		void submitFoldPackets(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t totalLines, bool documentEndKnown);
 
-		void formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::size_t lineIndex, const MRSyntaxLineResult &syntaxLine, int hScroll, int width, int drawX, bool isDocumentLine, bool drawEofMarker, bool drawEofMarkerAsEmoji);
+		void formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, std::size_t lineStart, std::size_t lineIndex, const MRSyntaxLineResult &syntaxLine, int hScroll, int width, int drawX, bool isDocumentLine, bool drawEofMarker, bool drawEofMarkerAsEmoji);
 
-		void drawEofMarkerGlyph(TDrawBuffer &b, int hScroll, int width, int drawX, TAttrPair basePair, bool drawEmoji);
+		void drawEofMarkerGlyph(const DrawColors &colors, TDrawBuffer &b, int hScroll, int width, int drawX, TAttrPair basePair, bool drawEmoji);
 
 		bool syncAfterCommittedDocument(std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState, const MRTextBufferModel::DocumentChangeSet *changeSet = nullptr);
 		bool adoptCommittedDocument(const MRTextBufferModel::Document &document, std::size_t cursorPos, std::size_t selStart, std::size_t selEnd, bool modifiedState, const MRTextBufferModel::DocumentChangeSet *changeSet = nullptr);
@@ -1213,8 +1219,6 @@ class MRFileEditor : public TScroller {
 	void remapFindMarkerRangesForAppliedChange(const MRTextBufferModel::DocumentChangeSet &change);
 	void remapDebuggerBreakpointLinesForAppliedChange(const MRTextBufferModel::DocumentChangeSet &change);
 	void addDirtyRange(MRTextBufferModel::Range range);
-
-	bool isDirtyOffset(std::size_t pos) const noexcept;
 
 };
 

@@ -4,6 +4,25 @@
 #include <algorithm>
 
 namespace {
+// Normalized ranges are disjoint. A row is painted in increasing byte order.
+class LineMarkerCursor {
+	using Range = MRTextBufferModel::Range;
+	using Iterator = std::vector<Range>::const_iterator;
+	Iterator current;
+	const Iterator end;
+
+  public:
+	LineMarkerCursor(const std::vector<Range> &ranges, std::size_t lineStart) noexcept : current(ranges.begin()), end(ranges.end()) {
+		if (current != end && current->end <= lineStart)
+			current = std::upper_bound(current, end, lineStart, [](std::size_t pos, const Range &range) { return pos < range.end; });
+	}
+
+	bool contains(std::size_t pos) noexcept {
+		while (current != end && current->end <= pos) ++current;
+		return current != end && current->start <= pos;
+	}
+};
+
 std::size_t renderedBlockOverlayEndForViewport(const MRTextBufferModel &model, std::size_t overlayStart, std::size_t overlayEnd, int overlayMode) noexcept {
 	if (overlayStart > overlayEnd) std::swap(overlayStart, overlayEnd);
 	if (overlayMode == 1 && overlayEnd > overlayStart && model.lineStart(overlayEnd) == overlayEnd && model.lineEnd(overlayEnd) == overlayEnd) --overlayEnd;
@@ -26,18 +45,16 @@ unsigned char fileCompareTextPaletteSlot(unsigned char lineKind) noexcept {
 }
 } // namespace
 
-TColorAttr MRFileEditor::tokenColor(MRSyntaxToken token, bool selected, TAttrPair pair) noexcept {
-	TColorAttr normal = static_cast<TColorAttr>(pair);
-	TColorAttr selectedAttr = static_cast<TColorAttr>(pair >> 8);
-	const TColorDesired background = getBack(selected ? selectedAttr : normal);
-	auto configuredCodeColor = [background](unsigned char paletteSlot, unsigned char fallbackForeground) noexcept -> TColorAttr {
+TColorAttr MRFileEditor::DrawColors::tokenColor(MRSyntaxToken token, TAttrPair pair) const noexcept {
+	const TColorAttr normal = static_cast<TColorAttr>(pair);
+	const TColorDesired background = getBack(normal);
+	auto configuredCodeColor = [this, background](unsigned char paletteSlot, unsigned char fallbackForeground) noexcept -> TColorAttr {
 		TColorAttr configured;
 
-		if (configuredColorSlotOverride(paletteSlot, configured)) return configured;
+		if (lookup(paletteSlot, configured)) return configured;
 		return TColorAttr(TColorDesired(fallbackForeground), background);
 	};
 
-	if (selected) return selectedAttr;
 	switch (token) {
 		case MRSyntaxToken::Keyword:
 			return configuredCodeColor(kMrPaletteCodeKeywords, 0x0E);
@@ -63,10 +80,10 @@ TColorAttr MRFileEditor::tokenColor(MRSyntaxToken token, bool selected, TAttrPai
 	}
 }
 
-void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::size_t lineIndex, const MRSyntaxLineResult &syntaxLine, int hScroll, int width, int drawX, bool isDocumentLine, bool drawEofMarker, bool drawEofMarkerAsEmoji) {
+void MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer &b, std::size_t lineStart, std::size_t lineIndex, const MRSyntaxLineResult &syntaxLine, int hScroll, int width, int drawX, bool isDocumentLine, bool drawEofMarker, bool drawEofMarkerAsEmoji) {
 	TAttrPair basePair = getColor(0x0201);
 	TAttrPair changedPair = getColor(0x0505);
-	TAttrPair selectionPair = getColor(0x0201);
+	const TColorAttr selectedColor = static_cast<TColorAttr>(basePair >> 8);
 	MRTextBufferModel::Range selection;
 	std::size_t documentLength = mBufferModel.length();
 	std::size_t lineEnd = lineStart;
@@ -117,7 +134,7 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 					b.moveChar(static_cast<ushort>(drawX + selectedStartX), ' ', static_cast<TColorAttr>(getColor(0x0201) >> 8), static_cast<ushort>(selectedEndX - selectedStartX));
 			}
 		}
-		if (drawEofMarker) drawEofMarkerGlyph(b, hScroll, width, drawX, basePair, drawEofMarkerAsEmoji);
+		if (drawEofMarker) drawEofMarkerGlyph(colors, b, hScroll, width, drawX, basePair, drawEofMarkerAsEmoji);
 		return;
 	}
 	std::string lineText = mBufferModel.lineText(lineStart);
@@ -162,7 +179,7 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 	if (instructionLine) {
 		TColorAttr executionLineAttr;
 
-		if (configuredColorSlotOverride(kMrPaletteDebuggerExecutionLine, executionLineAttr)) basePair = TAttrPair(executionLineAttr);
+		if (colors.lookup(kMrPaletteDebuggerExecutionLine, executionLineAttr)) basePair = TAttrPair(executionLineAttr);
 		else
 			basePair = TAttrPair(0x1E);
 	}
@@ -170,12 +187,18 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 		const unsigned char slot = fileCompareTextPaletteSlot(diffLineKind);
 			TColorAttr configured;
 
-			if (slot != 0 && configuredColorSlotOverride(slot, configured)) {
+			if (slot != 0 && colors.lookup(slot, configured)) {
 				diffTextColor = configured;
 				diffTextActive = true;
 			}
 		}
 
+	LineMarkerCursor dirty(mDirtyRanges, lineStart);
+	LineMarkerCursor found(mFindMarkerRanges, lineStart);
+	LineMarkerCursor activeWatch(mDebuggerWatchpointActiveRanges, lineStart);
+	LineMarkerCursor inactiveWatch(mDebuggerWatchpointInactiveRanges, lineStart);
+	LineMarkerCursor errorWatch(mDebuggerWatchpointErrorRanges, lineStart);
+	LineMarkerCursor changedVariable(mDebuggerVariableChangedRanges, lineStart);
 	std::size_t runIndex = 0;
 	while (bytePos < line.size() && x < width) {
 		std::size_t next = bytePos;
@@ -187,7 +210,6 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 			std::size_t documentPos = lineStart + bytePos;
 			MRSyntaxToken token = MRSyntaxToken::Text;
 			bool selected = false;
-			TAttrPair tokenPair;
 			TColorAttr color;
 			int visibleWidth = 0;
 
@@ -212,65 +234,63 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 			} else {
 				selected = selection.start <= documentPos && documentPos < selection.end;
 			}
-			bool changedChar = !currentLine && !currentLineInBlock && isDirtyOffset(documentPos);
-			bool findMarkedChar = !selected && findMarkerContainsOffset(documentPos);
+			bool changedChar = !currentLine && !currentLineInBlock && dirty.contains(documentPos);
+			bool findMarkedChar = !selected && found.contains(documentPos);
 			bool debuggerBreakpointChar = !selected && debuggerBreakpointLine;
 			bool debuggerBreakpointInactiveChar = !selected && debuggerBreakpointInactiveLine;
 			bool debuggerBreakpointUnboundChar = !selected && debuggerBreakpointUnboundLine;
-			bool debuggerWatchpointActiveChar = !selected && debuggerWatchpointActiveContainsOffset(documentPos);
-			bool debuggerWatchpointInactiveChar = !selected && debuggerWatchpointInactiveContainsOffset(documentPos);
-			bool debuggerWatchpointErrorChar = !selected && debuggerWatchpointErrorContainsOffset(documentPos);
-			bool debuggerVariableChangedChar = !selected && debuggerVariableChangedContainsOffset(documentPos);
+			bool debuggerWatchpointActiveChar = !selected && activeWatch.contains(documentPos);
+			bool debuggerWatchpointInactiveChar = !selected && inactiveWatch.contains(documentPos);
+			bool debuggerWatchpointErrorChar = !selected && errorWatch.contains(documentPos);
+			bool debuggerVariableChangedChar = !selected && changedVariable.contains(documentPos);
 			TAttrPair effectivePair = instructionLine ? basePair : (changedChar ? changedPair : basePair);
-			TColorAttr unselectedColor = instructionLine ? static_cast<TColorAttr>(basePair) : tokenColor(token, false, effectivePair);
-			TColorAttr selectedColor = tokenColor(token, true, selectionPair);
-			tokenPair = selected ? selectionPair : effectivePair;
+			TColorAttr unselectedColor = instructionLine ? static_cast<TColorAttr>(basePair) : colors.tokenColor(token, effectivePair);
 			color = selected ? selectedColor : unselectedColor;
 			if (findMarkedChar) {
 				TColorAttr highlightedTextAttr;
-				if (configuredColorSlotOverride(14, highlightedTextAttr)) color = highlightedTextAttr;
+				if (colors.lookup(14, highlightedTextAttr)) color = highlightedTextAttr;
 				else
 					color = static_cast<TColorAttr>(getColor(3));
 			}
 			if (debuggerBreakpointChar) {
 				TColorAttr breakpointAttr;
-				if (configuredColorSlotOverride(debuggerBreakpointAssertedLine ? kMrPaletteDebuggerBreakpointAsserted : kMrPaletteDebuggerBreakpointActive, breakpointAttr)) color = breakpointAttr;
+				if (colors.lookup(debuggerBreakpointAssertedLine ? kMrPaletteDebuggerBreakpointAsserted : kMrPaletteDebuggerBreakpointActive, breakpointAttr)) color = breakpointAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(debuggerBreakpointAssertedLine ? 0x5E : 0x4E));
 			}
 			if (debuggerBreakpointInactiveChar) {
 				TColorAttr breakpointAttr;
-				if (configuredColorSlotOverride(kMrPaletteDebuggerBreakpointInactive, breakpointAttr)) color = breakpointAttr;
+				if (colors.lookup(kMrPaletteDebuggerBreakpointInactive, breakpointAttr)) color = breakpointAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(0x18));
 			}
 			if (debuggerBreakpointUnboundChar) {
 				TColorAttr breakpointAttr;
-				if (configuredColorSlotOverride(kMrPaletteDebuggerBreakpointUnbound, breakpointAttr)) color = breakpointAttr;
+				if (colors.lookup(kMrPaletteDebuggerBreakpointUnbound, breakpointAttr)) color = breakpointAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(0x4C));
 			}
 			if (debuggerWatchpointActiveChar) {
 				TColorAttr watchpointAttr;
-				if (configuredColorSlotOverride(kMrPaletteDebuggerWatchpointActive, watchpointAttr)) color = watchpointAttr;
+				if (colors.lookup(kMrPaletteDebuggerWatchpointActive, watchpointAttr)) color = watchpointAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(0x3E));
 			}
 			if (debuggerWatchpointInactiveChar) {
 				TColorAttr watchpointAttr;
-				if (configuredColorSlotOverride(kMrPaletteDebuggerWatchpointInactive, watchpointAttr)) color = watchpointAttr;
+				if (colors.lookup(kMrPaletteDebuggerWatchpointInactive, watchpointAttr)) color = watchpointAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(0x38));
 			}
 			if (debuggerWatchpointErrorChar) {
 				TColorAttr watchpointAttr;
-				if (configuredColorSlotOverride(kMrPaletteDebuggerWatchpointError, watchpointAttr)) color = watchpointAttr;
+				if (colors.lookup(kMrPaletteDebuggerWatchpointError, watchpointAttr)) color = watchpointAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(0x4F));
 			}
 			if (debuggerVariableChangedChar) {
 				TColorAttr valueChangedAttr;
-				if (configuredColorSlotOverride(kMrPaletteDebuggerValueChanged, valueChangedAttr)) color = valueChangedAttr;
+				if (colors.lookup(kMrPaletteDebuggerValueChanged, valueChangedAttr)) color = valueChangedAttr;
 				else
 					color = static_cast<TColorAttr>(TAttrPair(0x2E));
 			}
@@ -311,8 +331,7 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 	}
 
 	if (x < width) {
-		TColorAttr color = instructionLine ? static_cast<TColorAttr>(basePair) : tokenColor(MRSyntaxToken::Text, false, basePair);
-		TColorAttr selectedColor = tokenColor(MRSyntaxToken::Text, true, selectionPair);
+		TColorAttr color = static_cast<TColorAttr>(basePair);
 		int selectedStartX = width;
 		int selectedEndX = width;
 
@@ -354,20 +373,20 @@ void MRFileEditor::formatSyntaxLine(TDrawBuffer &b, std::size_t lineStart, std::
 		} else
 			b.moveChar(static_cast<ushort>(drawX + x), ' ', color, static_cast<ushort>(width - x));
 	}
-	if (drawEofMarker) drawEofMarkerGlyph(b, hScroll, width, drawX, basePair, drawEofMarkerAsEmoji);
+	if (drawEofMarker) drawEofMarkerGlyph(colors, b, hScroll, width, drawX, basePair, drawEofMarkerAsEmoji);
 }
 
-void MRFileEditor::drawEofMarkerGlyph(TDrawBuffer &b, int hScroll, int width, int drawX, TAttrPair basePair, bool drawEmoji) {
+void MRFileEditor::drawEofMarkerGlyph(const DrawColors &colors, TDrawBuffer &b, int hScroll, int width, int drawX, TAttrPair basePair, bool drawEmoji) {
 	static const char *const kEofMarkerText = "EOF";
 	static const char *const kEofMarkerEmoji = "\xF0\x9F\x94\x9A";
 	const char *marker = drawEmoji ? kEofMarkerEmoji : kEofMarkerText;
 	int markerWidth = 0;
-	TColorAttr markerColor = tokenColor(MRSyntaxToken::Text, false, basePair);
+	TColorAttr markerColor = static_cast<TColorAttr>(basePair);
 	TColorAttr configuredMarkerColor;
 
 	if (width <= 0 || hScroll != 0) return;
 	if (mCustomWindowEofMarkerColorOverrideValid) markerColor = mCustomWindowEofMarkerColorOverride;
-	else if (configuredColorSlotOverride(kMrPaletteEofMarker, configuredMarkerColor))
+	else if (colors.lookup(kMrPaletteEofMarker, configuredMarkerColor))
 		markerColor = configuredMarkerColor;
 	markerWidth = std::max(1, strwidth(marker));
 	markerWidth = std::min(markerWidth, width);

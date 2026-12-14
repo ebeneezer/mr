@@ -1,6 +1,7 @@
 #include "MRVMHash.hpp"
 
 #include "MRVMValue.hpp"
+#include "../mrmac.h"
 
 #include <array>
 #include <chrono>
@@ -135,21 +136,40 @@ void MRVMHashStore::eraseValueTrees(const VirtualMachine::Value &value, bool tar
 	eraseValueTrees(value, targetGlobalStorage, erased);
 }
 
-bool MRVMHashStore::contains(int handle, const std::string &key) const {
-	std::map<int, std::map<std::string, VirtualMachine::Value>>::const_iterator hashIt = hashes.find(handle);
+const VirtualMachine::Value *MRVMHashStore::lookup(int handle, const std::string &key) const {
+	const auto hash = hashes.find(handle);
 	if (ioTrackingEnabled) recordHashIo(false);
-	if (hashIt == hashes.end()) throw std::runtime_error("Invalid hash value.");
-	return hashIt->second.find(key) != hashIt->second.end();
+	if (hash == hashes.end()) throw std::runtime_error("Invalid hash value.");
+	const auto found = hash->second.find(key);
+	return found == hash->second.end() ? nullptr : &found->second;
+}
+
+bool MRVMHashStore::contains(int handle, const std::string &key) const {
+	return lookup(handle, key) != nullptr;
+}
+
+bool MRVMHashStore::tryRead(int handle, const std::string &key, VirtualMachine::Value &value) const {
+	const VirtualMachine::Value *found = lookup(handle, key);
+	if (found == nullptr) return false;
+	value = *found;
+	return true;
+}
+
+bool MRVMHashStore::readIntArray(int handle, const std::string &key, int *values, std::size_t count) const {
+	const VirtualMachine::Value *found = lookup(handle, key);
+	if (found == nullptr || found->type != TYPE_INT_ARRAY || found->arrayValues.size() != count) return false;
+	for (std::size_t i = 0; i < count; ++i) {
+		const VirtualMachine::Value &element = found->arrayValues[i];
+		if (element.type != TYPE_INT) return false;
+		values[i] = element.i;
+	}
+	return true;
 }
 
 VirtualMachine::Value MRVMHashStore::read(int handle, const std::string &key) const {
-	std::map<int, std::map<std::string, VirtualMachine::Value>>::const_iterator hashIt = hashes.find(handle);
-	if (ioTrackingEnabled) recordHashIo(false);
-	if (hashIt == hashes.end()) throw std::runtime_error("Invalid hash value.");
-
-	std::map<std::string, VirtualMachine::Value>::const_iterator valueIt = hashIt->second.find(key);
-	if (valueIt == hashIt->second.end()) throw std::runtime_error("Hash key not found.");
-	return valueIt->second;
+	const VirtualMachine::Value *found = lookup(handle, key);
+	if (found == nullptr) throw std::runtime_error("Hash key not found.");
+	return *found;
 }
 
 void MRVMHashStore::write(int handle, const std::string &key, const VirtualMachine::Value &value) {

@@ -200,14 +200,14 @@ void MRFileEditor::clearDirtyRanges() {
 
 void MRFileEditor::normalizeRangeList(std::vector<MRTextBufferModel::Range> &ranges) {
 	std::sort(ranges.begin(), ranges.end(), [](const MRTextBufferModel::Range &a, const MRTextBufferModel::Range &b) { return a.start < b.start || (a.start == b.start && a.end < b.end); });
-	std::vector<MRTextBufferModel::Range> merged;
+	std::size_t count = 0;
 	for (const MRTextBufferModel::Range &item : ranges) {
 		if (item.end <= item.start) continue;
-		if (merged.empty() || item.start > merged.back().end) merged.push_back(item);
-		else if (item.end > merged.back().end)
-			merged.back().end = item.end;
+		if (count == 0 || item.start > ranges[count - 1].end) ranges[count++] = item;
+		else if (item.end > ranges[count - 1].end)
+			ranges[count - 1].end = item.end;
 	}
-	ranges.swap(merged);
+	ranges.resize(count);
 }
 
 void MRFileEditor::normalizeDirtyRanges() {
@@ -364,15 +364,4 @@ void MRFileEditor::addDirtyRange(MRTextBufferModel::Range range) {
 	mDirtyRanges.push_back(range);
 	normalizeDirtyRanges();
 	mMiniMapState.setDirtyRanges(mDirtyRanges);
-}
-
-bool MRFileEditor::isDirtyOffset(std::size_t pos) const noexcept {
-	if (mDirtyRanges.empty() || mBufferModel.length() == 0) return false;
-	if (pos >= mBufferModel.length()) return false;
-	for (const MRTextBufferModel::Range &item : mDirtyRanges) {
-		if (item.end <= pos) continue;
-		if (item.start > pos) break;
-		return pos < item.end;
-	}
-	return false;
 }

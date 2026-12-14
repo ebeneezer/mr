@@ -4,6 +4,8 @@
 #include <atomic>
 #include <cstddef>
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 #include "../../dialogs/setup/MRSetupCommon.hpp"
@@ -21,6 +23,14 @@ struct SearchMatchEntry {
 	std::string preview;
 	std::size_t previewMatchOffset = 0;
 	std::size_t previewMatchLength = 0;
+};
+
+using SearchRanges = std::vector<std::pair<std::size_t, std::size_t>>;
+
+struct EditorSearchMatches {
+	SearchRanges ranges;
+	std::vector<SearchMatchEntry> entries;
+	std::string regexError;
 };
 
 struct SearchPreviewParts {
@@ -43,6 +53,8 @@ enum class RegexCollectOutcome : unsigned char {
 std::string buildSearchPatternExpression(const std::string &pattern, MRSearchTextType type);
 SearchPreviewParts previewForMatch(const std::string &text, std::size_t start, std::size_t end);
 std::size_t centeredPreviewLeft(const std::string &line, std::size_t matchOffset, std::size_t matchLength, std::size_t width);
+std::size_t countRegexMatches(std::string_view text, pcre2_code *code);
+void collectRegexRanges(std::string_view text, pcre2_code *code, SearchRanges &ranges);
 bool collectRegexMatches(const std::string &text, pcre2_code *code, std::vector<SearchMatchEntry> &outMatches);
 RegexCollectOutcome collectRegexMatchesCancellable(const std::string &text, pcre2_code *code, std::vector<SearchMatchEntry> &outMatches, const std::atomic_bool &cancelFlag);
 bool compileSearchRegex(const std::string &patternExpression, bool ignoreCase, pcre2_code **outCode, std::string &errorText);
@@ -53,6 +65,7 @@ bool findLastRegexBeforeLimit(const std::string &text, pcre2_code *code, std::si
 bool findRegexWithWrap(const std::string &text, pcre2_code *code, std::size_t startOffset, MRSearchDirection direction, std::size_t rangeStart, std::size_t rangeEnd, bool allowWrap, std::size_t &matchStart, std::size_t &matchEnd, bool &wrapped);
 void syncVmLastSearch(MREditWindow *win, bool valid, std::size_t start, std::size_t end, std::size_t cursor);
 void clearSearchSelection(MREditWindow *win);
+bool collectEditorSearchMatches(MREditWindow *win, const std::string &pattern, const MRSearchDialogOptions &options, EditorSearchMatches &matches);
 void updateMiniMapFindMarkers(MREditWindow *win, const std::string &pattern, const MRSearchDialogOptions &options);
 
 #endif

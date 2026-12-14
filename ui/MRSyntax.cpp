@@ -20,181 +20,226 @@ constexpr std::uint32_t kSyntaxPayloadXmlCdata = 2;
 constexpr std::uint32_t kSyntaxPayloadXmlDirective = 3;
 constexpr std::uint32_t kSyntaxPayloadXmlProcessing = 4;
 
-const char *const kMrmacKeywords[] = {
+// Index the existing keyword lists at compile time. Words in the same bucket
+// still require an exact comparison, including the language's case rules.
+template <std::size_t N>
+class SyntaxWords {
+	static_assert(N <= 255, "Keyword links use one-based byte indices.");
+	static constexpr unsigned int slotCount = 32;
+
+	static constexpr unsigned int bucket(unsigned char first, std::size_t size) noexcept {
+		return (first + size * 5) % slotCount;
+	}
+
+	const char *words[N]{};
+	std::uint8_t heads[slotCount]{};
+	std::uint8_t next[N]{};
+
+  public:
+	constexpr SyntaxWords(const char *const (&items)[N]) noexcept {
+		for (std::size_t i = 0; i < N; ++i) {
+			words[i] = items[i];
+			const std::string_view word(items[i]);
+			const unsigned int slot = bucket(word.front(), word.size());
+			next[i] = heads[slot];
+			heads[slot] = static_cast<std::uint8_t>(i + 1);
+		}
+	}
+
+	bool contains(std::string_view word, bool ignoreCase = false) const noexcept {
+		if (word.empty()) return false;
+		const unsigned char first = static_cast<unsigned char>(word.front());
+		const int initial = ignoreCase ? std::toupper(first) : first;
+		for (unsigned int i = heads[bucket(initial, word.size())]; i != 0; i = next[i - 1]) {
+			const char *item = words[i - 1];
+			if (item[0] != initial) continue;
+			if (!ignoreCase) {
+				if (word == item) return true;
+				continue;
+			}
+			std::size_t j = 1;
+			while (j < word.size() && item[j] != 0 && std::toupper(static_cast<unsigned char>(word[j])) == item[j]) ++j;
+			if (j == word.size() && item[j] == 0) return true;
+		}
+		return false;
+	}
+};
+
+constexpr SyntaxWords kMrmacKeywords({
 	"IF", "THEN", "ELSE", "END", "WHILE", "DO", "CALL", "RET", "GOTO", "TO", "FROM", "TRANS", "DUMP", "PERM", "AND", "OR", "NOT", "SHL", "SHR", "MOD"
-};
+});
 
-const char *const kMrmacTypeKeywords[] = {
+constexpr SyntaxWords kMrmacTypeKeywords({
 	"DEF_INT", "DEF_STR", "DEF_CHAR", "DEF_REAL"
-};
+});
 
-const char *const kMrmacDirectives[] = {
+constexpr SyntaxWords kMrmacDirectives({
 	"$MACRO", "SMACRO", "SMACRO_FILE", "$MACRO_FILE", "END_MACRO"
-};
+});
 
-const char *const kCKeywords[] = {
+constexpr SyntaxWords kCKeywords({
 	"auto", "break", "case", "const", "continue", "default", "do", "else", "enum", "extern", "for", "goto", "if", "inline", "register", "restrict", "return", "sizeof", "static", "struct", "switch", "typedef", "union",
 	"volatile", "while", "_Alignas", "_Alignof", "_Atomic", "_Bool", "_Complex", "_Generic", "_Imaginary", "_Noreturn", "_Static_assert", "_Thread_local"
-};
+});
 
-const char *const kCppKeywords[] = {
+constexpr SyntaxWords kCppKeywords({
 	"alignas", "alignof", "asm", "auto", "break", "case", "catch", "class", "const", "consteval", "constexpr", "constinit", "continue", "co_await", "co_return", "co_yield", "decltype", "default", "delete", "do", "dynamic_cast", "else", "enum",
 	"explicit", "export", "extern", "final", "for", "friend", "goto", "if", "inline", "mutable", "namespace", "new", "noexcept", "operator", "override", "private", "protected", "public", "register", "reinterpret_cast", "requires", "return", "sizeof",
 	"static", "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "try", "typedef", "typeid", "typename", "union", "using", "virtual", "volatile", "while"
-};
+});
 
-const char *const kCTypeKeywords[] = {
+constexpr SyntaxWords kCTypeKeywords({
 	"char", "double", "float", "int", "long", "short", "signed", "unsigned", "void"
-};
+});
 
-const char *const kCppTypeKeywords[] = {
+constexpr SyntaxWords kCppTypeKeywords({
 	"bool", "char", "char8_t", "char16_t", "char32_t", "double", "float", "int", "long", "short", "signed", "unsigned", "void", "wchar_t"
-};
+});
 
-const char *const kCppConstants[] = {
+constexpr SyntaxWords kCppConstants({
 	"false", "nullptr", "NULL", "true"
-};
+});
 
-const char *const kJavaScriptKeywords[] = {
+constexpr SyntaxWords kJavaScriptKeywords({
 	"as", "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete", "do", "else", "export", "extends", "finally", "for", "from",
 	"function", "get", "if", "import", "in", "instanceof", "let", "new", "of", "return", "set", "static", "super", "switch", "this", "throw", "try", "typeof", "var", "void", "while",
 	"with", "yield"
-};
+});
 
-const char *const kJavaScriptConstants[] = {
+constexpr SyntaxWords kJavaScriptConstants({
 	"false", "Infinity", "NaN", "null", "true", "undefined"
-};
+});
 
-const char *const kPythonKeywords[] = {
+constexpr SyntaxWords kPythonKeywords({
 	"and", "as", "assert", "async", "await", "break", "case", "class", "continue", "def", "del", "elif", "else", "except", "exec", "finally", "for", "from", "global", "if", "import",
 	"in", "is", "lambda", "match", "nonlocal", "not", "or", "pass", "print", "raise", "return", "try", "while", "with", "yield"
-};
+});
 
-const char *const kPythonConstants[] = {
+constexpr SyntaxWords kPythonConstants({
 	"False", "None", "True"
-};
+});
 
-const char *const kBashKeywords[] = {
+constexpr SyntaxWords kBashKeywords({
 	"alias", "break", "case", "continue", "coproc", "declare", "do", "done", "elif", "else", "esac", "eval", "exec", "export", "false", "fi", "for", "function", "if", "in",
 	"local", "readonly", "return", "select", "set", "shopt", "source", "then", "time", "true", "typeset", "until", "while"
-};
+});
 
-const char *const kBashBuiltins[] = {
+constexpr SyntaxWords kBashBuiltins({
 	"bind", "builtin", "cd", "command", "compgen", "complete", "dirs", "disown", "echo", "enable", "fc", "getopts", "hash", "help", "history", "jobs", "kill", "let", "mapfile", "popd",
 	"printf", "pushd", "pwd", "read", "readarray", "set", "shift", "test", "trap", "type", "ulimit", "umask", "unalias", "unset", "wait"
-};
+});
 
-const char *const kZshKeywords[] = {
+constexpr SyntaxWords kZshKeywords({
 	"alias",     "autoload", "break",   "case",   "continue", "coproc",   "do",      "done",    "elif",   "else",   "esac",   "eval",    "exec",     "export",
 	"false",     "fi",       "float",   "for",    "function", "if",       "in",      "integer", "local",  "readonly", "repeat", "return",  "select",   "setopt",
 	"then",      "time",     "true",    "typeset","unalias",  "unset",    "unsetopt","until",   "while"
-};
+});
 
-const char *const kZshBuiltins[] = {
+constexpr SyntaxWords kZshBuiltins({
 	"bindkey", "builtin", "cd", "command", "compdef", "compinit", "dirs", "disown", "echo", "emulate", "enable", "fc", "getopts", "hash", "jobs", "kill", "let", "popd", "print", "printf",
 	"pushd", "pwd", "read", "rehash", "set", "shift", "source", "test", "trap", "type", "typeset", "ulimit", "umask", "unalias", "unfunction", "unset", "wait", "whence", "where", "which", "zcompile",
 	"zformat", "zle", "zmodload"
-};
+});
 
-const char *const kFishKeywords[] = {
+constexpr SyntaxWords kFishKeywords({
 	"and", "begin", "break", "builtin", "case", "command", "continue", "else", "end", "for", "function", "if", "in", "not", "or", "return", "switch", "time", "while"
-};
+});
 
-const char *const kFishBuiltins[] = {
+constexpr SyntaxWords kFishBuiltins({
 	"abbr", "argparse", "bg", "bind", "builtin", "cd", "command", "complete", "contains", "count", "echo", "emit", "eval", "exec", "fg", "math", "path", "printf", "pwd", "read", "set", "set_color",
 	"source", "status", "string", "test", "type", "ulimit", "wait"
-};
+});
 
-const char *const kPerlKeywords[] = {
+constexpr SyntaxWords kPerlKeywords({
 	"BEGIN",   "CHECK", "END",    "INIT",   "UNITCHECK", "and",    "cmp",    "continue", "default", "defined", "do",      "else",    "elsif", "eq",     "for",   "foreach",
 	"ge",      "given", "goto",   "gt",     "if",        "last",   "le",     "local",    "lt",      "my",      "ne",      "next",    "no",    "our",    "package","redo",
 	"require", "return","say",    "state",  "sub",       "undef",  "unless", "until",    "use",     "when",    "while",   "xor"
-};
+});
 
-const char *const kSwiftKeywords[] = {
+constexpr SyntaxWords kSwiftKeywords({
 	"actor", "as", "associatedtype", "async", "await", "break", "case", "catch", "class", "continue", "default", "defer", "deinit", "do", "else", "enum", "extension", "fallthrough",
 	"for", "func", "guard", "if", "import", "in", "init", "inout", "internal", "let", "mutating", "nonisolated", "open", "operator", "private", "protocol", "public", "repeat", "rethrows",
 	"return", "static", "struct", "subscript", "switch", "throw", "throws", "try", "typealias", "var", "where", "while"
-};
+});
 
-const char *const kSwiftConstants[] = {
+constexpr SyntaxWords kSwiftConstants({
 	"false", "nil", "Self", "self", "super", "true"
-};
+});
 
-const char *const kSwiftTypeKeywords[] = {
+constexpr SyntaxWords kSwiftTypeKeywords({
 	"Any", "AnyObject", "Bool", "Character", "Double", "Float", "Int", "Int8", "Int16", "Int32", "Int64", "Never", "String", "UInt", "UInt8", "UInt16", "UInt32", "UInt64", "Void"
-};
+});
 
-const char *const kRustKeywords[] = {
+constexpr SyntaxWords kRustKeywords({
 	"as",       "async",   "await",    "break",     "const",   "continue", "crate",   "dyn",     "else",   "enum",   "extern", "fn",      "for",    "if",      "impl",
 	"in",       "let",     "loop",     "macro_rules","match",   "mod",      "move",    "mut",     "pub",    "ref",    "return", "self",    "Self",   "static",  "struct",
 	"super",    "trait",   "type",     "union",     "unsafe",  "use",      "where",   "while",   "yield"
-};
+});
 
-const char *const kRustConstants[] = {
+constexpr SyntaxWords kRustConstants({
 	"Err", "false", "None", "Ok", "Some", "true"
-};
+});
 
-const char *const kRustTypeKeywords[] = {
+constexpr SyntaxWords kRustTypeKeywords({
 	"bool", "char", "f32", "f64", "i8", "i16", "i32", "i64", "i128", "isize", "str", "u8", "u16", "u32", "u64", "u128", "usize"
-};
+});
 
-const char *const kGoKeywords[] = {
+constexpr SyntaxWords kGoKeywords({
 	"break", "case", "chan", "const", "continue", "default", "defer", "else", "fallthrough", "for", "func", "go", "goto", "if", "import", "interface", "map", "package", "range",
 	"return", "select", "struct", "switch", "type", "var"
-};
+});
 
-const char *const kGoConstants[] = {
+constexpr SyntaxWords kGoConstants({
 	"false", "iota", "nil", "true"
-};
+});
 
-const char *const kGoTypeKeywords[] = {
+constexpr SyntaxWords kGoTypeKeywords({
 	"any", "bool", "byte", "comparable", "complex64", "complex128", "error", "float32", "float64", "int", "int8", "int16", "int32", "int64", "rune", "string", "uint", "uint8", "uint16",
 	"uint32", "uint64", "uintptr"
-};
+});
 
-const char *const kKotlinKeywords[] = {
+constexpr SyntaxWords kKotlinKeywords({
 	"as", "break", "by", "catch", "class", "companion", "constructor", "continue", "data", "do", "dynamic", "else", "enum", "expect", "external", "finally", "for", "fun", "if",
 	"import", "in", "infix", "init", "inline", "interface", "internal", "is", "lateinit", "noinline", "object", "operator", "out", "override", "package", "private", "protected", "public",
 	"reified", "return", "sealed", "suspend", "tailrec", "this", "throw", "try", "typealias", "val", "var", "vararg", "when", "where", "while"
-};
+});
 
-const char *const kKotlinConstants[] = {
+constexpr SyntaxWords kKotlinConstants({
 	"false", "null", "super", "true"
-};
+});
 
-const char *const kKotlinTypeKeywords[] = {
+constexpr SyntaxWords kKotlinTypeKeywords({
 	"Any", "Boolean", "Byte", "Char", "Double", "Float", "Int", "Long", "Nothing", "Short", "String", "Unit", "UByte", "UInt", "ULong", "UShort"
-};
+});
 
-const char *const kCSharpKeywords[] = {
+constexpr SyntaxWords kCSharpKeywords({
 	"abstract", "as", "async", "await", "base", "break", "case", "catch", "checked", "class", "const", "continue", "default", "delegate", "do", "else", "enum", "event",
 	"explicit", "extern", "finally", "fixed", "for", "foreach", "get", "global", "goto", "if", "implicit", "in", "init", "interface", "internal", "is", "lock", "namespace", "new",
 	"operator", "out", "override", "params", "partial", "private", "protected", "public", "readonly", "record", "ref", "required", "return", "scoped", "sealed", "set", "sizeof",
 	"stackalloc", "static", "struct", "switch", "this", "throw", "try", "typeof", "unchecked", "unsafe", "using", "virtual", "volatile", "when", "where", "while", "yield"
-};
+});
 
-const char *const kCSharpConstants[] = {
+constexpr SyntaxWords kCSharpConstants({
 	"false", "null", "true"
-};
+});
 
-const char *const kCSharpTypeKeywords[] = {
+constexpr SyntaxWords kCSharpTypeKeywords({
 	"bool", "byte", "char", "decimal", "double", "dynamic", "float", "int", "long", "nint", "nuint", "object", "sbyte", "short", "string", "uint", "ulong", "ushort", "var", "void"
-};
+});
 
-const char *const kPascalKeywords[] = {
+constexpr SyntaxWords kPascalKeywords({
 	"AND", "ARRAY", "ASM", "BEGIN", "CASE", "CLASS", "COMP", "CONST", "CONSTRUCTOR", "DESTRUCTOR", "DIV", "DO", "DOWNTO", "ELSE", "END", "EXCEPT", "EXIT", "EXTERNAL", "FILE", "FINALLY", "FOR",
 	"FUNCTION", "GOTO", "IF", "IMPLEMENTATION", "INTERFACE", "LABEL", "MOD", "NOT", "OBJECT", "OF", "OR", "ORD", "PRIVATE", "PROCEDURE", "PROGRAM", "PROPERTY", "PROTECTED", "PUBLIC", "PUBLISHED",
 	"RECORD", "REPEAT", "SHL", "SHR", "THEN", "TO", "TRY", "TYPE", "UNIT", "UNTIL", "USES", "VAR", "WHILE", "WITH", "XOR"
-};
+});
 
-const char *const kPascalTypeKeywords[] = {
+constexpr SyntaxWords kPascalTypeKeywords({
 	"BOOLEAN", "BYTE", "CHAR", "DOUBLE", "EXTENDED", "INTEGER", "LONGINT", "REAL", "SHORTINT", "SINGLE", "STRING", "WORD"
-};
+});
 
-const char *const kPascalConstants[] = {
+constexpr SyntaxWords kPascalConstants({
 	"FALSE", "NIL", "TRUE"
-};
+});
 
 const char *const kSystemdSections[] = {
 	"[UNIT]", "[SERVICE]", "[SOCKET]", "[TIMER]", "[MOUNT]", "[AUTOMOUNT]", "[TARGET]", "[PATH]", "[SLICE]", "[SCOPE]", "[SWAP]", "[DEVICE]", "[INSTALL]", "[LINK]", "[NETDEV]", "[MATCH]",
@@ -515,28 +560,6 @@ static std::size_t cppDelimiterLength(std::string_view line, std::size_t pos) {
 			return 3;
 	}
 	return 0;
-}
-
-static bool equalsUpperAscii(std::string_view text, const char *keyword) {
-	std::size_t i = 0;
-	for (; keyword[i] != '\0'; ++i) {
-		if (i >= text.size()) return false;
-		unsigned char ch = static_cast<unsigned char>(text[i]);
-		if (std::toupper(ch) != keyword[i]) return false;
-	}
-	return i == text.size();
-}
-
-static bool mrmacWordInList(std::string_view word, const char *const *items, std::size_t count) {
-	for (std::size_t i = 0; i < count; ++i)
-		if (equalsUpperAscii(word, items[i])) return true;
-	return false;
-}
-
-static bool wordInList(std::string_view word, const char *const *items, std::size_t count) {
-	for (std::size_t i = 0; i < count; ++i)
-		if (word == items[i]) return true;
-	return false;
 }
 
 static bool isUpperCaseIdentifier(std::string_view word) {
@@ -1849,12 +1872,12 @@ void tokenizeZsh(MRSyntaxTokenMap &tokens, const std::string &line) {
 			while (i < line.size() && (isIdentifierChar(line[i]) || line[i] == '-'))
 				++i;
 			const std::string_view word(line.data() + start, i - start);
-			if (wordInList(word, kZshKeywords, sizeof(kZshKeywords) / sizeof(kZshKeywords[0]))) {
+			if (kZshKeywords.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Keyword);
 				expectCommand = word == "then" || word == "do" || word == "else" || word == "elif" || word == "if" || word == "for" || word == "while" || word == "until" || word == "case" || word == "select" || word == "function";
 				continue;
 			}
-			if (expectCommand && wordInList(word, kZshBuiltins, sizeof(kZshBuiltins) / sizeof(kZshBuiltins[0]))) {
+			if (expectCommand && kZshBuiltins.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Key);
 				expectCommand = false;
 				continue;
@@ -1997,12 +2020,12 @@ void tokenizeBash(MRSyntaxTokenMap &tokens, const std::string &line) {
 			while (i < line.size() && (isIdentifierChar(line[i]) || line[i] == '-'))
 				++i;
 			const std::string_view word(line.data() + start, i - start);
-			if (wordInList(word, kBashKeywords, sizeof(kBashKeywords) / sizeof(kBashKeywords[0]))) {
+			if (kBashKeywords.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Keyword);
 				expectCommand = word == "then" || word == "do" || word == "else" || word == "elif" || word == "if" || word == "for" || word == "while" || word == "until" || word == "case" || word == "select" || word == "function";
 				continue;
 			}
-			if (expectCommand && wordInList(word, kBashBuiltins, sizeof(kBashBuiltins) / sizeof(kBashBuiltins[0]))) {
+			if (expectCommand && kBashBuiltins.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Key);
 				expectCommand = false;
 				continue;
@@ -2122,13 +2145,13 @@ void tokenizeFish(MRSyntaxTokenMap &tokens, const std::string &line) {
 				expectFunctionName = false;
 				continue;
 			}
-			if (wordInList(word, kFishKeywords, sizeof(kFishKeywords) / sizeof(kFishKeywords[0]))) {
+			if (kFishKeywords.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Keyword);
 				expectCommand = word == "and" || word == "or" || word == "begin" || word == "case" || word == "else" || word == "for" || word == "function" || word == "if" || word == "switch" || word == "while";
 				expectFunctionName = word == "function";
 				continue;
 			}
-			if (expectCommand && wordInList(word, kFishBuiltins, sizeof(kFishBuiltins) / sizeof(kFishBuiltins[0]))) {
+			if (expectCommand && kFishBuiltins.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Key);
 				expectCommand = false;
 				expectFunctionName = false;
@@ -2224,7 +2247,7 @@ void tokenizePerl(MRSyntaxTokenMap &tokens, const std::string &line) {
 			while (i < line.size() && isPerlPackageChar(line[i]))
 				++i;
 			const std::string_view word(line.data() + start, i - start);
-			if (wordInList(word, kPerlKeywords, sizeof(kPerlKeywords) / sizeof(kPerlKeywords[0]))) {
+			if (kPerlKeywords.contains(word)) {
 				paint(tokens, start, i, MRSyntaxToken::Keyword);
 				expectPackageName = word == "package" || word == "use" || word == "require" || word == "no";
 				expectSubName = word == "sub";
@@ -2854,7 +2877,7 @@ MRSyntaxLineResult MRMRmacSyntaxHighlighter::highlightLine(std::string_view line
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			if (i > start + 1) {
 				std::string_view word = line.substr(start, i - start);
-				if (mrmacWordInList(word, kMrmacDirectives, sizeof(kMrmacDirectives) / sizeof(kMrmacDirectives[0]))) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Directive);
+				if (kMrmacDirectives.contains(word, true)) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Directive);
 			}
 			continue;
 		}
@@ -2870,8 +2893,8 @@ MRSyntaxLineResult MRMRmacSyntaxHighlighter::highlightLine(std::string_view line
 			std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			std::string_view word = line.substr(start, i - start);
-			if (mrmacWordInList(word, kMrmacKeywords, sizeof(kMrmacKeywords) / sizeof(kMrmacKeywords[0]))) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
-			else if (mrmacWordInList(word, kMrmacTypeKeywords, sizeof(kMrmacTypeKeywords) / sizeof(kMrmacTypeKeywords[0]))) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
+			if (kMrmacKeywords.contains(word, true)) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
+			else if (kMrmacTypeKeywords.contains(word, true)) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 			continue;
 		}
 
@@ -2912,10 +2935,6 @@ MRSyntaxLineResult MRCppSyntaxHighlighter::highlightLine(std::string_view line, 
 	bool expectingIncludeTarget = false;
 	std::string_view preprocessorDirective;
 	const bool isC = (previousState.flags & kSyntaxFlagCLanguage) != 0;
-	const char *const *keywords = isC ? kCKeywords : kCppKeywords;
-	const std::size_t keywordCount = isC ? sizeof(kCKeywords) / sizeof(kCKeywords[0]) : sizeof(kCppKeywords) / sizeof(kCppKeywords[0]);
-	const char *const *types = isC ? kCTypeKeywords : kCppTypeKeywords;
-	const std::size_t typeCount = isC ? sizeof(kCTypeKeywords) / sizeof(kCTypeKeywords[0]) : sizeof(kCppTypeKeywords) / sizeof(kCppTypeKeywords[0]);
 	if (previousState.mode == MRSyntaxMode::LineCommentContinuation) {
 		appendRun(result.tokenRuns, 0, line.size(), MRSyntaxToken::Comment);
 		if (endsWithLineSplice(line)) {
@@ -3077,17 +3096,17 @@ MRSyntaxLineResult MRCppSyntaxHighlighter::highlightLine(std::string_view line, 
 				expectingDefinedMacro = false;
 				continue;
 			}
-			if (wordInList(word, keywords, keywordCount)) {
+			if (isC ? kCKeywords.contains(word) : kCppKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				if (isDeclarationIntroducer(word) || isAliasIntroducer(word)) expectingDeclaredName = true;
 				else if (expectingDeclaredName && (word == "class" || word == "struct")) expectingDeclaredName = true;
 				continue;
 			}
-			if (wordInList(word, types, typeCount)) {
+			if (isC ? kCTypeKeywords.contains(word) : kCppTypeKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}
-			if (!isC && wordInList(word, kCppConstants, sizeof(kCppConstants) / sizeof(kCppConstants[0]))) {
+			if (!isC && kCppConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
@@ -3236,8 +3255,8 @@ MRSyntaxLineResult MRJavaScriptSyntaxHighlighter::highlightLine(std::string_view
 			std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kJavaScriptKeywords, sizeof(kJavaScriptKeywords) / sizeof(kJavaScriptKeywords[0]))) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
-			else if (wordInList(word, kJavaScriptConstants, sizeof(kJavaScriptConstants) / sizeof(kJavaScriptConstants[0])))
+			if (kJavaScriptKeywords.contains(word)) appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
+			else if (kJavaScriptConstants.contains(word))
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 			else if (isUpperCaseIdentifier(word) || isKStyleConstant(word))
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
@@ -3404,18 +3423,18 @@ MRSyntaxLineResult MRSwiftSyntaxHighlighter::highlightLine(std::string_view line
 			const std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			const std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kSwiftKeywords, sizeof(kSwiftKeywords) / sizeof(kSwiftKeywords[0]))) {
+			if (kSwiftKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				expectTypeName = isSwiftTypeIntroducer(word);
 				expectCallableName = isSwiftCallableIntroducer(word);
 				expectImportName = word == "import";
 				continue;
 			}
-			if (wordInList(word, kSwiftConstants, sizeof(kSwiftConstants) / sizeof(kSwiftConstants[0]))) {
+			if (kSwiftConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
-			if (wordInList(word, kSwiftTypeKeywords, sizeof(kSwiftTypeKeywords) / sizeof(kSwiftTypeKeywords[0]))) {
+			if (kSwiftTypeKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}
@@ -3612,18 +3631,18 @@ MRSyntaxLineResult MRRustSyntaxHighlighter::highlightLine(std::string_view line,
 			const std::size_t start = i++;
 			while (i < line.size() && (isIdentifierChar(line[i]) || line[i] == '\'')) ++i;
 			const std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kRustKeywords, sizeof(kRustKeywords) / sizeof(kRustKeywords[0]))) {
+			if (kRustKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				expectTypeName = isRustTypeIntroducer(word);
 				expectCallableName = isRustCallableIntroducer(word);
 				expectImportName = word == "use" || word == "crate" || word == "mod";
 				continue;
 			}
-			if (wordInList(word, kRustConstants, sizeof(kRustConstants) / sizeof(kRustConstants[0]))) {
+			if (kRustConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
-			if (wordInList(word, kRustTypeKeywords, sizeof(kRustTypeKeywords) / sizeof(kRustTypeKeywords[0]))) {
+			if (kRustTypeKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}
@@ -3743,13 +3762,13 @@ MRSyntaxLineResult MRPythonSyntaxHighlighter::highlightLine(std::string_view lin
 			std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kPythonKeywords, sizeof(kPythonKeywords) / sizeof(kPythonKeywords[0]))) {
+			if (kPythonKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				expectClassName = word == "class";
 				expectFunctionName = word == "def";
 				continue;
 			}
-			if (wordInList(word, kPythonConstants, sizeof(kPythonConstants) / sizeof(kPythonConstants[0]))) {
+			if (kPythonConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
@@ -4177,15 +4196,15 @@ MRSyntaxLineResult MRPascalSyntaxHighlighter::highlightLine(std::string_view lin
 			const std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			const std::string_view word = line.substr(start, i - start);
-			if (mrmacWordInList(word, kPascalKeywords, sizeof(kPascalKeywords) / sizeof(kPascalKeywords[0]))) {
+			if (kPascalKeywords.contains(word, true)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				continue;
 			}
-			if (mrmacWordInList(word, kPascalTypeKeywords, sizeof(kPascalTypeKeywords) / sizeof(kPascalTypeKeywords[0]))) {
+			if (kPascalTypeKeywords.contains(word, true)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}
-			if (mrmacWordInList(word, kPascalConstants, sizeof(kPascalConstants) / sizeof(kPascalConstants[0]))) {
+			if (kPascalConstants.contains(word, true)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
@@ -4323,18 +4342,18 @@ MRSyntaxLineResult MRGoSyntaxHighlighter::highlightLine(std::string_view line, M
 			const std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			const std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kGoKeywords, sizeof(kGoKeywords) / sizeof(kGoKeywords[0]))) {
+			if (kGoKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				expectTypeName = isGoTypeIntroducer(word);
 				expectCallableName = isGoCallableIntroducer(word);
 				expectImportName = word == "import" || word == "package";
 				continue;
 			}
-			if (wordInList(word, kGoConstants, sizeof(kGoConstants) / sizeof(kGoConstants[0]))) {
+			if (kGoConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
-			if (wordInList(word, kGoTypeKeywords, sizeof(kGoTypeKeywords) / sizeof(kGoTypeKeywords[0]))) {
+			if (kGoTypeKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}
@@ -4498,18 +4517,18 @@ MRSyntaxLineResult MRKotlinSyntaxHighlighter::highlightLine(std::string_view lin
 			const std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			const std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kKotlinKeywords, sizeof(kKotlinKeywords) / sizeof(kKotlinKeywords[0]))) {
+			if (kKotlinKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				expectTypeName = isKotlinTypeIntroducer(word);
 				expectCallableName = isKotlinCallableIntroducer(word);
 				expectImportName = word == "import" || word == "package";
 				continue;
 			}
-			if (wordInList(word, kKotlinConstants, sizeof(kKotlinConstants) / sizeof(kKotlinConstants[0]))) {
+			if (kKotlinConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
-			if (wordInList(word, kKotlinTypeKeywords, sizeof(kKotlinTypeKeywords) / sizeof(kKotlinTypeKeywords[0]))) {
+			if (kKotlinTypeKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}
@@ -4716,16 +4735,16 @@ MRSyntaxLineResult MRCSharpSyntaxHighlighter::highlightLine(std::string_view lin
 			const std::size_t start = i++;
 			while (i < line.size() && isIdentifierChar(line[i])) ++i;
 			const std::string_view word = line.substr(start, i - start);
-			if (wordInList(word, kCSharpKeywords, sizeof(kCSharpKeywords) / sizeof(kCSharpKeywords[0]))) {
+			if (kCSharpKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Keyword);
 				expectTypeName = isCSharpTypeIntroducer(word);
 				continue;
 			}
-			if (wordInList(word, kCSharpConstants, sizeof(kCSharpConstants) / sizeof(kCSharpConstants[0]))) {
+			if (kCSharpConstants.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Key);
 				continue;
 			}
-			if (wordInList(word, kCSharpTypeKeywords, sizeof(kCSharpTypeKeywords) / sizeof(kCSharpTypeKeywords[0]))) {
+			if (kCSharpTypeKeywords.contains(word)) {
 				appendRun(result.tokenRuns, start, i, MRSyntaxToken::Type);
 				continue;
 			}

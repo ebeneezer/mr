@@ -15,6 +15,7 @@
 #include "../../config/settings/MRSettingsPaletteSlots.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 
 namespace {
@@ -161,17 +162,15 @@ void MRColumnListView::handleEvent(TEvent &event) {
 	if (acceptAfterMouseDown) dispatchActivation();
 }
 
-TColorAttr MRColumnListView::colorForRow(short row) {
+TColorAttr MRColumnListView::colorForRow(RowStyle style, bool selected) {
 	TColorAttr configured;
-	RowStyle style = RowStyle::Normal;
 
-	if (row >= 0 && static_cast<std::size_t>(row) < rowStyles.size()) style = rowStyles[static_cast<std::size_t>(row)];
 	if (style == RowStyle::Disabled) {
-		const uchar slot = row == focused ? kPaletteMenuGhostedSelector : kPaletteMenuGhostedDescription;
+		const uchar slot = selected ? kPaletteMenuGhostedSelector : kPaletteMenuGhostedDescription;
 		if (configuredColorSlotOverride(slot, configured)) return configured;
 		return TProgram::application->mapColor(slot);
 	}
-	if (row == focused) return mapColor(3);
+	if (selected) return mapColor(3);
 	switch (style) {
 		case RowStyle::OutlineHeader:
 			if (configuredColorSlotOverride(kMrPaletteOutlineFileHeader, configured)) return configured;
@@ -218,19 +217,32 @@ void MRColumnListView::draw() {
 		return;
 	}
 
+	// Only the focused row has a selection color. Resolve all other styles
+	// at most once per draw, so a theme change takes effect on the next draw.
+	constexpr std::size_t styleCount = static_cast<std::size_t>(RowStyle::Disabled) + 1;
+	std::array<TColorAttr, styleCount> colors;
+	std::array<bool, styleCount> resolved{};
+	const std::size_t scroll = hScrollBar != nullptr && hScrollBar->value > 0 ? hScrollBar->value : 0;
 	for (short y = 0; y < size.y; ++y) {
 		TDrawBuffer buffer;
 		const short row = static_cast<short>(topItem + y);
-		const TColorAttr color = colorForRow(row);
-		std::string text;
-
-		buffer.moveChar(0, ' ', color, size.x);
-		if (row >= 0 && static_cast<std::size_t>(row) < displayRowValues.size()) text = displayRowValues[static_cast<std::size_t>(row)];
-		if (hScrollBar != nullptr && hScrollBar->value > 0) {
-			const std::size_t offset = static_cast<std::size_t>(std::min<int>(hScrollBar->value, static_cast<int>(text.size())));
-			text.erase(0, offset);
+		const std::size_t index = static_cast<std::size_t>(row);
+		const RowStyle style = index < rowStyles.size() ? rowStyles[index] : RowStyle::Normal;
+		const std::size_t key = static_cast<std::size_t>(style);
+		TColorAttr color;
+		if (row == focused || key >= styleCount) color = colorForRow(style, row == focused);
+		else {
+			if (!resolved[key]) {
+				colors[key] = colorForRow(style, false);
+				resolved[key] = true;
+			}
+			color = colors[key];
 		}
-		buffer.moveStr(0, text.c_str(), color, size.x);
+		buffer.moveChar(0, ' ', color, size.x);
+		if (index < displayRowValues.size()) {
+			const std::string &text = displayRowValues[index];
+			buffer.moveStr(0, text.c_str() + std::min(scroll, text.size()), color, size.x);
+		}
 		writeLine(0, y, size.x, 1, buffer);
 	}
 }

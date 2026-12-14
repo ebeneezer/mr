@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string_view>
+#include <utility>
 
 #include "../../mrmac/MRVM.hpp"
 #include "../../ui/MREditWindow.hpp"
@@ -31,88 +32,14 @@ int cancelRegexCallout(pcre2_callout_block *, void *data) {
 	return cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire) ? PCRE2_ERROR_CALLOUT : 0;
 }
 
-RegexCollectOutcome collectRegexMatchesWithCancel(const std::string &text, pcre2_code *code, std::vector<SearchMatchEntry> &outMatches, const std::atomic_bool *cancelFlag) {
-	pcre2_match_data *matchData = nullptr;
-	pcre2_match_context *matchContext = nullptr;
-	std::size_t seek = 0;
-	std::size_t lineScan = 0;
-	std::size_t lineStart = 0;
-	std::size_t currentLine = 1;
-
-	outMatches.clear();
-	matchData = pcre2_match_data_create_from_pattern(code, nullptr);
-	if (matchData == nullptr) return RegexCollectOutcome::Error;
-	if (cancelFlag != nullptr) {
-		matchContext = pcre2_match_context_create(nullptr);
-		if (matchContext == nullptr) {
-			pcre2_match_data_free(matchData);
-			return RegexCollectOutcome::Error;
-		}
-		pcre2_set_callout(matchContext, cancelRegexCallout, const_cast<std::atomic_bool *>(cancelFlag));
-	}
-	while (seek <= text.size()) {
-		if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) {
-			pcre2_match_context_free(matchContext);
-			pcre2_match_data_free(matchData);
-			return RegexCollectOutcome::Cancelled;
-		}
-		int rc = pcre2_match(code, reinterpret_cast<PCRE2_SPTR>(text.data()), static_cast<PCRE2_SIZE>(text.size()), static_cast<PCRE2_SIZE>(seek), 0, matchData, matchContext);
-		PCRE2_SIZE *ovector = nullptr;
-		std::size_t start = 0;
-		std::size_t end = 0;
-		SearchMatchEntry entry;
-
-		if (rc == PCRE2_ERROR_CALLOUT && cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) {
-			pcre2_match_context_free(matchContext);
-			pcre2_match_data_free(matchData);
-			return RegexCollectOutcome::Cancelled;
-		}
-		if (rc < 0) break;
-		ovector = pcre2_get_ovector_pointer(matchData);
-		start = static_cast<std::size_t>(ovector[0]);
-		end = static_cast<std::size_t>(ovector[1]);
-		if (end < start || end > text.size()) break;
-		while (lineScan < start) {
-			const void *nextBreak = std::memchr(text.data() + lineScan, '\n', start - lineScan);
-			if (nextBreak == nullptr) {
-				lineScan = start;
-				break;
-			}
-			lineScan = static_cast<const char *>(nextBreak) - text.data() + 1;
-			lineStart = lineScan;
-			++currentLine;
-		}
-		entry.start = start;
-		entry.end = end;
-		entry.line = currentLine;
-		entry.column = start - lineStart + 1;
-		{
-			SearchPreviewParts preview = previewForMatch(text, start, end);
-			entry.preview = preview.text;
-			entry.previewMatchOffset = preview.matchOffset;
-			entry.previewMatchLength = preview.matchLength;
-		}
-		outMatches.push_back(std::move(entry));
-		if (end > seek) seek = end;
-		else
-			++seek;
-	}
-	pcre2_match_context_free(matchContext);
-	pcre2_match_data_free(matchData);
-	return RegexCollectOutcome::Success;
+// A successful checked match validates the remaining immutable subject.
+// A byte-wise step after an empty match can still land inside a UTF-8 character.
+uint32_t subsequentMatchOptions(std::string_view text, std::size_t offset) noexcept {
+	if (offset < text.size() && (static_cast<unsigned char>(text[offset]) & 0xc0) == 0x80) return 0;
+	return PCRE2_NO_UTF_CHECK;
 }
 
-} // namespace
-
-std::string buildSearchPatternExpression(const std::string &pattern, MRSearchTextType type) {
-	if (type == MRSearchTextType::Pcre) return pattern;
-
-	const std::string literal = escapeRegexLiteral(pattern);
-	if (type == MRSearchTextType::Word) return std::string("\\b") + literal + "\\b";
-	return literal;
-}
-
-SearchPreviewParts previewForMatch(const std::string &text, std::size_t start, std::size_t end) {
+SearchPreviewParts buildSearchPreview(const std::string &text, std::size_t start, std::size_t end, bool includeContext) {
 	auto sanitizeLine = [](std::string value) {
 		for (char &ch : value) {
 			unsigned char uch = static_cast<unsigned char>(ch);
@@ -139,17 +66,17 @@ SearchPreviewParts previewForMatch(const std::string &text, std::size_t start, s
 	const std::size_t right = (lineEnd == std::string::npos) ? text.size() : lineEnd;
 	const std::size_t windowLeft = highlightStart > 24 ? highlightStart - 24 : left;
 	const std::size_t windowRight = std::min(right, highlightEnd + 24);
-	std::string leftText = text.substr(windowLeft, highlightStart - windowLeft);
-	std::string matchText = text.substr(highlightStart, highlightEnd - highlightStart);
-	std::string rightText = text.substr(highlightEnd, windowRight - highlightEnd);
 	SearchPreviewParts parts;
+	parts.text.assign(text, windowLeft, highlightStart - windowLeft);
+	parts.matchOffset = parts.text.size();
+	parts.matchLength = highlightEnd - highlightStart;
+	parts.text.append(text, highlightStart, parts.matchLength);
+	parts.text.append(text, highlightEnd, windowRight - highlightEnd);
+	parts.text = sanitizeLine(std::move(parts.text));
+	if (!includeContext) return parts;
 
-	parts.matchOffset = leftText.size();
-	parts.matchLength = matchText.size();
 	parts.matchLineOffset = highlightStart >= left ? highlightStart - left : 0;
 	parts.matchLineLength = highlightEnd - highlightStart;
-	parts.text = leftText + matchText + rightText;
-	parts.text = sanitizeLine(parts.text);
 	parts.matchLine = sanitizeLine(text.substr(left, right - left));
 	if (left > 0) {
 		const std::size_t prevEnd = left - 1;
@@ -164,6 +91,109 @@ SearchPreviewParts previewForMatch(const std::string &text, std::size_t start, s
 		parts.nextLine = sanitizeLine(text.substr(nextStart, nextEnd - nextStart));
 	}
 	return parts;
+}
+
+// The subject stays immutable for the scan. Count-only and range-only callers
+// never need line numbers, preview strings or a copy of a live log chunk.
+template <class Emit>
+RegexCollectOutcome scanRegexMatches(std::string_view text, pcre2_code *code, const std::atomic_bool *cancelFlag, Emit emit) {
+	pcre2_match_data *matchData = nullptr;
+	pcre2_match_context *matchContext = nullptr;
+	std::size_t seek = 0;
+
+	matchData = pcre2_match_data_create_from_pattern(code, nullptr);
+	if (matchData == nullptr) return RegexCollectOutcome::Error;
+	if (cancelFlag != nullptr) {
+		matchContext = pcre2_match_context_create(nullptr);
+		if (matchContext == nullptr) {
+			pcre2_match_data_free(matchData);
+			return RegexCollectOutcome::Error;
+		}
+		pcre2_set_callout(matchContext, cancelRegexCallout, const_cast<std::atomic_bool *>(cancelFlag));
+	}
+	while (seek <= text.size()) {
+		if (cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) {
+			pcre2_match_context_free(matchContext);
+			pcre2_match_data_free(matchData);
+			return RegexCollectOutcome::Cancelled;
+		}
+		const uint32_t options = seek == 0 ? 0 : subsequentMatchOptions(text, seek);
+		const int rc = pcre2_match(code, reinterpret_cast<PCRE2_SPTR>(text.data()), text.size(), seek, options, matchData, matchContext);
+		PCRE2_SIZE *ovector = nullptr;
+		std::size_t start = 0;
+		std::size_t end = 0;
+
+		if (rc == PCRE2_ERROR_CALLOUT && cancelFlag != nullptr && cancelFlag->load(std::memory_order_acquire)) {
+			pcre2_match_context_free(matchContext);
+			pcre2_match_data_free(matchData);
+			return RegexCollectOutcome::Cancelled;
+		}
+		if (rc < 0) break;
+		ovector = pcre2_get_ovector_pointer(matchData);
+		start = static_cast<std::size_t>(ovector[0]);
+		end = static_cast<std::size_t>(ovector[1]);
+		if (end < start || end > text.size()) break;
+		emit(start, end);
+		if (end > seek) seek = end;
+		else
+			++seek;
+	}
+	pcre2_match_context_free(matchContext);
+	pcre2_match_data_free(matchData);
+	return RegexCollectOutcome::Success;
+}
+
+class MatchPreviewBuilder {
+	std::size_t lineScan = 0;
+	std::size_t lineStart = 0;
+	std::size_t currentLine = 1;
+
+  public:
+	void append(const std::string &text, std::size_t start, std::size_t end, std::vector<SearchMatchEntry> &entries) {
+		SearchMatchEntry &entry = entries.emplace_back();
+		while (lineScan < start) {
+			const void *nextBreak = std::memchr(text.data() + lineScan, '\n', start - lineScan);
+			if (nextBreak == nullptr) {
+				lineScan = start;
+				break;
+			}
+			lineScan = static_cast<const char *>(nextBreak) - text.data() + 1;
+			lineStart = lineScan;
+			++currentLine;
+		}
+		entry.start = start;
+		entry.end = end;
+		entry.line = currentLine;
+		entry.column = start - lineStart + 1;
+		{
+			SearchPreviewParts preview = buildSearchPreview(text, start, end, false);
+			entry.preview = std::move(preview.text);
+			entry.previewMatchOffset = preview.matchOffset;
+			entry.previewMatchLength = preview.matchLength;
+		}
+	}
+};
+
+RegexCollectOutcome collectRegexMatchesWithCancel(const std::string &text, pcre2_code *code, std::vector<SearchMatchEntry> &outMatches, const std::atomic_bool *cancelFlag) {
+	MatchPreviewBuilder previews;
+	outMatches.clear();
+	return scanRegexMatches(text, code, cancelFlag, [&](std::size_t start, std::size_t end) {
+		previews.append(text, start, end, outMatches);
+	});
+}
+
+} // namespace
+
+std::string buildSearchPatternExpression(const std::string &pattern, MRSearchTextType type) {
+	if (type == MRSearchTextType::Pcre) return pattern;
+
+	const std::string literal = escapeRegexLiteral(pattern);
+	if (type == MRSearchTextType::Word) return std::string("\\b") + literal + "\\b";
+	return literal;
+}
+
+SearchPreviewParts previewForMatch(const std::string &text, std::size_t start, std::size_t end) {
+	return buildSearchPreview(text, start, end, true);
 }
 
 std::size_t centeredPreviewLeft(const std::string &line, std::size_t matchOffset, std::size_t matchLength, std::size_t width) {
@@ -181,6 +211,17 @@ std::size_t centeredPreviewLeft(const std::string &line, std::size_t matchOffset
 		left = std::min(left, maxLeftForVisibleStart);
 	}
 	return std::min(left, maxLeft);
+}
+
+std::size_t countRegexMatches(std::string_view text, pcre2_code *code) {
+	std::size_t count = 0;
+	if (code != nullptr && !text.empty()) scanRegexMatches(text, code, nullptr, [&](std::size_t, std::size_t) { ++count; });
+	return count;
+}
+
+void collectRegexRanges(std::string_view text, pcre2_code *code, SearchRanges &ranges) {
+	ranges.clear();
+	scanRegexMatches(text, code, nullptr, [&](std::size_t start, std::size_t end) { ranges.emplace_back(start, end); });
 }
 
 bool collectRegexMatches(const std::string &text, pcre2_code *code, std::vector<SearchMatchEntry> &outMatches) {
@@ -282,19 +323,25 @@ bool findLastRegexBeforeLimit(const std::string &text, pcre2_code *code, std::si
 	bool found = false;
 
 	if (boundedStart >= boundedEnd) return false;
+	pcre2_match_data *matchData = pcre2_match_data_create_from_pattern(code, nullptr);
+	if (matchData == nullptr) return false;
 	while (seek < boundedEnd) {
-		std::size_t nextStart = 0;
-		std::size_t nextEnd = 0;
-
-		if (!findRegexForwardInRange(text, code, seek, boundedStart, boundedEnd, nextStart, nextEnd)) break;
-		if (nextStart >= limit) break;
-		candidateStart = nextStart;
-		candidateEnd = nextEnd;
-		found = true;
+		const uint32_t options = seek == boundedStart ? 0 : subsequentMatchOptions(text, seek);
+		if (pcre2_match(code, reinterpret_cast<PCRE2_SPTR>(text.data()), text.size(), seek, options, matchData, nullptr) < 0) break;
+		const PCRE2_SIZE *offsets = pcre2_get_ovector_pointer(matchData);
+		const std::size_t nextStart = offsets[0];
+		const std::size_t nextEnd = offsets[1];
+		if (nextEnd < nextStart || nextStart >= limit || nextEnd > boundedEnd) break;
+		if (nextStart >= boundedStart) {
+			candidateStart = nextStart;
+			candidateEnd = nextEnd;
+			found = true;
+		}
 		if (nextEnd > seek) seek = nextEnd;
 		else
 			++seek;
 	}
+	pcre2_match_data_free(matchData);
 	if (!found) return false;
 	matchStart = candidateStart;
 	matchEnd = candidateEnd;
@@ -346,49 +393,47 @@ void clearSearchSelection(MREditWindow *win) {
 	editor->refreshViewState();
 }
 
-void updateMiniMapFindMarkers(MREditWindow *win, const std::string &pattern, const MRSearchDialogOptions &options) {
+bool collectEditorSearchMatches(MREditWindow *win, const std::string &pattern, const MRSearchDialogOptions &options, EditorSearchMatches &matches) {
 	MRFileEditor *editor = win != nullptr ? win->getEditor() : nullptr;
-	std::vector<std::pair<std::size_t, std::size_t>> ranges;
 	pcre2_code *code = nullptr;
-	std::string regexError;
-	std::string text;
-	std::vector<SearchMatchEntry> matches;
-	std::size_t rangeStart = 0;
-	std::size_t rangeEnd = 0;
+	MatchPreviewBuilder previews;
+	const bool list = options.mode == MRSearchMode::ListAll;
 
-	if (editor == nullptr) return;
-	if (pattern.empty()) {
+	matches.ranges.clear();
+	matches.entries.clear();
+	matches.regexError.clear();
+	if (editor == nullptr) return false;
+	if (pattern.empty() || !compileSearchRegex(buildSearchPatternExpression(pattern, options.textType), !options.caseSensitive, &code, matches.regexError)) {
 		editor->clearFindMarkerRanges();
-		return;
+		return false;
 	}
-	if (!compileSearchRegex(buildSearchPatternExpression(pattern, options.textType), !options.caseSensitive, &code, regexError)) {
-		editor->clearFindMarkerRanges();
-		return;
-	}
-	text = editor->snapshotText();
-	rangeStart = 0;
-	rangeEnd = text.size();
+	const std::string text = editor->snapshotText();
+	std::size_t rangeStart = 0;
+	std::size_t rangeEnd = text.size();
 	if (options.restrictToMarkedBlock) {
 		rangeStart = std::min(editor->selectionStartOffset(), editor->selectionEndOffset());
 		rangeEnd = std::max(editor->selectionStartOffset(), editor->selectionEndOffset());
 		if (rangeStart >= rangeEnd) {
 			pcre2_code_free(code);
 			editor->clearFindMarkerRanges();
-			return;
+			return false;
 		}
 	}
-	static_cast<void>(collectRegexMatches(text, code, matches));
+	// Match the entire subject to preserve lookarounds and overlap decisions
+	// at block boundaries. Only marker display expands zero-width ranges.
+	scanRegexMatches(text, code, nullptr, [&](std::size_t start, std::size_t end) {
+		if (start < rangeStart || end > rangeEnd) return;
+		matches.ranges.emplace_back(start, end);
+		if (list) previews.append(text, start, end, matches.entries);
+	});
 	pcre2_code_free(code);
-	for (const SearchMatchEntry &match : matches) {
-		if (match.start < rangeStart || match.end > rangeEnd) continue;
-		std::size_t start = std::min(match.start, text.size());
-		std::size_t end = std::min(std::max(match.end, start), text.size());
-		if (end == start) {
-			if (end < text.size()) ++end;
-			else if (start > 0)
-				--start;
-		}
-		if (end > start) ranges.push_back(std::make_pair(start, end));
-	}
-	editor->setFindMarkerRanges(ranges);
+	editor->setFindMarkerRanges(matches.ranges);
+	return true;
+}
+
+void updateMiniMapFindMarkers(MREditWindow *win, const std::string &pattern, const MRSearchDialogOptions &options) {
+	MRSearchDialogOptions markerOptions = options;
+	EditorSearchMatches matches;
+	markerOptions.mode = MRSearchMode::StopFirst;
+	collectEditorSearchMatches(win, pattern, markerOptions, matches);
 }

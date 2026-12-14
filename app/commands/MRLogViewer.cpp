@@ -258,22 +258,12 @@ std::string decorateLogChunk(std::string_view text, bool timestamps, bool &lineS
 	return decorated;
 }
 
-std::size_t countSearchHits(pcre2_code *code, std::string_view text) {
-	std::vector<SearchMatchEntry> matches;
-	std::string chunkText;
-
-	if (code == nullptr || text.empty()) return 0;
-	chunkText.assign(text.data(), text.size());
-	if (!collectRegexMatches(chunkText, code, matches)) return 0;
-	return matches.size();
-}
-
 void postExternalChunk(const mr::coprocessor::TaskInfo &info, std::size_t sourceId, std::size_t targetBufferId, std::string_view text, pcre2_code *searchCode, bool reportSearchHits) {
 	mr::coprocessor::Result chunkResult;
 	std::size_t searchHitCount = 0;
 
 	if (text.empty()) return;
-	if (reportSearchHits) searchHitCount = countSearchHits(searchCode, text);
+	if (reportSearchHits) searchHitCount = countRegexMatches(text, searchCode);
 	chunkResult.task = info;
 	chunkResult.status = mr::coprocessor::TaskStatus::Completed;
 	chunkResult.payload = std::make_shared<mr::coprocessor::ExternalIoChunkPayload>(sourceId, std::string(text), targetBufferId, searchHitCount);

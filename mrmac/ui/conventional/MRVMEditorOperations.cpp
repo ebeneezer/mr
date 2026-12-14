@@ -516,10 +516,11 @@ std::vector<MREditWindow *> allEditWindows() {
 }
 
 void cleanupWindowLinkGroups() {
-	std::vector<MREditWindow *> windows = allEditWindows();
+	std::vector<std::string> keys = mrvmRuntimeStateKeys("windowLinkGroups");
+	if (keys.empty()) return;
+	const std::vector<MREditWindow *> windows = allEditWindows();
 	std::set<std::string> live;
 	std::map<int, int> counts;
-	std::vector<std::string> keys = mrvmRuntimeStateKeys("windowLinkGroups");
 
 	for (std::size_t index = 0; index < windows.size(); ++index)
 		live.insert(std::to_string(windows[index]->bufferId()));
@@ -663,11 +664,10 @@ bool unlinkCurrentEditWindow() {
 }
 
 void syncLinkedWindowsFrom(MREditWindow *source) {
-	std::vector<MREditWindow *> windows = allEditWindows();
-	int group;
 	if (source == nullptr) return;
-	group = windowLinkGroupOf(source);
+	const int group = windowLinkGroupOf(source);
 	if (group == 0) return;
+	const std::vector<MREditWindow *> windows = allEditWindows();
 	for (std::size_t index = 0; index < windows.size(); ++index) {
 		MREditWindow *window = windows[index];
 		if (window == source) continue;

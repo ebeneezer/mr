@@ -267,7 +267,6 @@ class VirtualMachine {
 	void clearAsyncDelayState() noexcept;
 	static int normalizeDelayMillis(int millis) noexcept;
 
-	void push(const Value &value);
 	Value pop();
 
   public:

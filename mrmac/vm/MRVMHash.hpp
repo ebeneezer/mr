@@ -17,6 +17,8 @@ class MRVMHashStore {
 	int createHash();
 	void eraseValueTrees(const VirtualMachine::Value &value, bool targetGlobalStorage);
 	bool contains(int handle, const std::string &key) const;
+	bool tryRead(int handle, const std::string &key, VirtualMachine::Value &value) const;
+	bool readIntArray(int handle, const std::string &key, int *values, std::size_t count) const;
 	VirtualMachine::Value read(int handle, const std::string &key) const;
 	void write(int handle, const std::string &key, const VirtualMachine::Value &value);
 	void erase(int handle, const std::string &key);
@@ -24,6 +26,7 @@ class MRVMHashStore {
 	std::vector<VirtualMachine::Value> values(int handle) const;
 
   private:
+	const VirtualMachine::Value *lookup(int handle, const std::string &key) const;
 	void collectReachable(int handle, std::set<int> &reachable) const;
 	void eraseValueTrees(const VirtualMachine::Value &value, bool targetGlobalStorage, std::set<int> &erased);
 	void eraseHashTree(int handle, bool targetGlobalStorage, std::set<int> &erased);

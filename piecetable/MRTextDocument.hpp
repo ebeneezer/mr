@@ -487,7 +487,6 @@ class ReadSnapshot {
 	void advanceLazyIndexByStride() const noexcept;
 	void ensureLazyIndexComplete() const noexcept;
 	const char *originalData() const noexcept;
-	std::string pieceText(const Piece &piece) const;
 	void ensureMaterialized() const noexcept;
 
 	std::size_t mDocumentId;
@@ -601,7 +600,6 @@ class TextDocument {
 	void bumpVersion() noexcept;
 	void markDirty() noexcept;
 	void ensureMaterialized() const noexcept;
-	std::string pieceText(const Piece &piece) const;
 	const char *originalData() const noexcept;
 	bool setTextNoVersionBump(std::string_view text);
 	bool applyOperationNoVersionBump(const EditOperation &operation);

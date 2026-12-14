@@ -10,13 +10,6 @@
 #include <thread>
 
 namespace {
-bool isStatefulSyntaxLanguage(MRSyntaxLanguage language) noexcept {
-	return language == MRSyntaxLanguage::MRMAC || language == MRSyntaxLanguage::C || language == MRSyntaxLanguage::Cpp || language == MRSyntaxLanguage::JavaScript || language == MRSyntaxLanguage::Python ||
-	       language == MRSyntaxLanguage::Markdown || language == MRSyntaxLanguage::Latex || language == MRSyntaxLanguage::Bash || language == MRSyntaxLanguage::Zsh || language == MRSyntaxLanguage::Fish || language == MRSyntaxLanguage::Perl || language == MRSyntaxLanguage::Swift || language == MRSyntaxLanguage::Rust ||
-	       language == MRSyntaxLanguage::Xml ||
-	       language == MRSyntaxLanguage::Go || language == MRSyntaxLanguage::Kotlin || language == MRSyntaxLanguage::CSharp || language == MRSyntaxLanguage::Pascal || language == MRSyntaxLanguage::Basic;
-}
-
 unsigned char fileCompareGutterPaletteSlot(unsigned char lineKind) noexcept {
 	switch (lineKind) {
 		case mrfclkEqual:
@@ -131,7 +124,7 @@ TColorAttr MRFileEditor::editorTextFillColor() noexcept {
 	TColorAttr configured;
 
 	if (mFileCompareGuttersConfigured && configuredColorSlotOverride(kMrPaletteFileCompareTextEqual, configured)) return configured;
-	return tokenColor(MRSyntaxToken::Text, false, getColor(0x0201));
+	return static_cast<TColorAttr>(getColor(0x0201));
 }
 
 int MRFileEditor::textColumnFromLocalX(int localX) const noexcept {
@@ -318,51 +311,6 @@ bool MRFileEditor::lineIntersectsDirtyRanges(std::size_t lineStart, std::size_t 
 	return false;
 }
 
-bool MRFileEditor::findMarkerContainsOffset(std::size_t offset) const noexcept {
-	for (const MRTextBufferModel::Range &range : mFindMarkerRanges) {
-		if (range.end <= offset) continue;
-		if (range.start > offset) break;
-		return true;
-	}
-	return false;
-}
-
-bool MRFileEditor::debuggerWatchpointActiveContainsOffset(std::size_t offset) const noexcept {
-	for (const MRTextBufferModel::Range &range : mDebuggerWatchpointActiveRanges) {
-		if (range.end <= offset) continue;
-		if (range.start > offset) break;
-		return true;
-	}
-	return false;
-}
-
-bool MRFileEditor::debuggerWatchpointInactiveContainsOffset(std::size_t offset) const noexcept {
-	for (const MRTextBufferModel::Range &range : mDebuggerWatchpointInactiveRanges) {
-		if (range.end <= offset) continue;
-		if (range.start > offset) break;
-		return true;
-	}
-	return false;
-}
-
-bool MRFileEditor::debuggerWatchpointErrorContainsOffset(std::size_t offset) const noexcept {
-	for (const MRTextBufferModel::Range &range : mDebuggerWatchpointErrorRanges) {
-		if (range.end <= offset) continue;
-		if (range.start > offset) break;
-		return true;
-	}
-	return false;
-}
-
-bool MRFileEditor::debuggerVariableChangedContainsOffset(std::size_t offset) const noexcept {
-	for (const MRTextBufferModel::Range &range : mDebuggerVariableChangedRanges) {
-		if (range.end <= offset) continue;
-		if (range.start > offset) break;
-		return true;
-	}
-	return false;
-}
-
 bool MRFileEditor::debuggerBreakpointLineAt(std::size_t lineIndex, bool *asserted) const noexcept {
 	const auto marker = std::lower_bound(mDebuggerBreakpointLines.begin(), mDebuggerBreakpointLines.end(), lineIndex,
 	                                     [](const DebuggerBreakpointLineMarker &item, std::size_t value) { return item.lineIndex < value; });
@@ -503,7 +451,7 @@ int MRFileEditor::dynamicLargeFileWidthLimit() const {
 	const int viewportWidth = textViewportWidth();
 	return std::max(std::max(viewportWidth, 256), std::max(delta.x + viewportWidth + 64, displayedCursorColumn() + 64));
 }
-void MRFileEditor::drawFormatRulerOverlay(const TextViewportGeometry &viewport, const MREditSetupSettings &settings) {
+void MRFileEditor::drawFormatRulerOverlay(const DrawColors &colors, const TextViewportGeometry &viewport, const MREditSetupSettings &settings) {
 	TDrawBuffer buffer;
 	TColorAttr configured;
 	TColorAttr normal = static_cast<TColorAttr>(getColor(0x0606));
@@ -511,10 +459,10 @@ void MRFileEditor::drawFormatRulerOverlay(const TextViewportGeometry &viewport, 
 	const std::string normalized = normalizedFormatRulerLine(settings);
 	const std::size_t cursorLineIndex = cachedCursorLineIndex();
 
-	if (mFileCompareGuttersConfigured && configuredColorSlotOverride(kMrPaletteFileCompareFormatRuler, configured)) {
+	if (mFileCompareGuttersConfigured && colors.lookup(kMrPaletteFileCompareFormatRuler, configured)) {
 		normal = configured;
 		accent = normal;
-	} else if (configuredColorSlotOverride(kMrPaletteFormatRuler, configured))
+	} else if (colors.lookup(kMrPaletteFormatRuler, configured))
 		normal = configured;
 	buffer.moveChar(0, ' ', normal, size.x);
 	for (int x = 0; x < viewport.width; ++x) {
@@ -606,18 +554,18 @@ void MRFileEditor::draw() {
 	bool zeroFillLineNumbers = showLineNumbers && editSettings.lineNumZeroFill;
 	int textWidth = viewport.width;
 	MRTextBufferModel::Range selection = mBufferModel.selection().range().normalized();
-	const MRSyntaxLanguage syntaxLanguage = mBufferModel.language();
 	const bool syntaxEnabled = syntaxPipelineEnabled();
-	const bool statefulSyntax = syntaxEnabled && isStatefulSyntaxLanguage(syntaxLanguage);
-	MRMiniMapRenderer::Palette miniMapPalette = resolveMiniMapPalette();
+	const MRSyntaxLineResult emptySyntax;
+	const DrawColors colors;
 	const bool drawLeadingMiniMap = miniMapEnabled && viewport.miniMapBodyWidth > 0 && viewport.miniMapLeadingInfoX >= 0;
 	const bool drawTrailingMiniMap = miniMapEnabled && viewport.miniMapBodyWidth > 0 && viewport.miniMapTrailingInfoX >= 0;
 	const bool drawMiniMap = drawLeadingMiniMap || drawTrailingMiniMap;
-	const bool miniMapUseBraille = MRMiniMapRenderer::useBrailleRenderer();
-	std::string viewportMarkerGlyph = MRMiniMapRenderer::normalizedViewportMarkerGlyph(editSettings.miniMapMarkerGlyph);
+	const MRMiniMapRenderer::Palette miniMapPalette = drawMiniMap ? resolveMiniMapPalette(colors) : MRMiniMapRenderer::Palette();
+	const bool miniMapUseBraille = drawMiniMap && MRMiniMapRenderer::useBrailleRenderer();
+	const std::string viewportMarkerGlyph = drawMiniMap ? MRMiniMapRenderer::normalizedViewportMarkerGlyph(editSettings.miniMapMarkerGlyph) : std::string();
 	const bool foldedView = foldingEnabled && mFoldState.hasEffectiveClosedFolds();
-	const int miniMapRows = std::max(0, visibleTextRows());
 	const int textRows = std::max(0, visibleTextRows());
+	const int miniMapRows = textRows;
 	const TColorAttr editorTextFill = editorTextFillColor();
 	const bool exactLineCountKnown = mBufferModel.exactLineCountKnown();
 	const std::size_t exactLineCount = exactLineCountKnown ? std::max<std::size_t>(1, mBufferModel.lineCount()) : 0;
@@ -659,18 +607,18 @@ void MRFileEditor::draw() {
 			const std::size_t virtualLineIndex = topLine + static_cast<std::size_t>(y);
 
 			gutterBackground.moveChar(0, ' ', editorTextFill, static_cast<ushort>(std::max(0, size.x)));
-			if (showLineNumbers) drawLineNumberGutter(gutterBackground, 0, false, viewport.lineNumberX, viewport.lineNumberWidth, zeroFillLineNumbers, nonDocumentLineIndex);
-			if (drawLeadingDiffGutter) drawFileCompareGutter(gutterBackground, viewport.fileCompareLeadingGutterX, viewport.fileCompareLeadingGutterWidth, nonDocumentLineIndex);
-			if (drawTrailingDiffGutter) drawFileCompareGutter(gutterBackground, viewport.fileCompareTrailingGutterX, viewport.fileCompareTrailingGutterWidth, nonDocumentLineIndex);
-			if (drawCodeFolding) drawCodeFoldingGutter(gutterBackground, viewport.codeFoldingX, viewport.codeFoldingWidth, 0, nonDocumentLineIndex);
+			if (showLineNumbers) drawLineNumberGutter(colors, gutterBackground, 0, false, viewport.lineNumberX, viewport.lineNumberWidth, zeroFillLineNumbers, nonDocumentLineIndex);
+			if (drawLeadingDiffGutter) drawFileCompareGutter(colors, gutterBackground, viewport.fileCompareLeadingGutterX, viewport.fileCompareLeadingGutterWidth, nonDocumentLineIndex);
+			if (drawTrailingDiffGutter) drawFileCompareGutter(colors, gutterBackground, viewport.fileCompareTrailingGutterX, viewport.fileCompareTrailingGutterWidth, nonDocumentLineIndex);
+			if (drawCodeFolding) drawCodeFoldingGutter(colors, gutterBackground, viewport.codeFoldingX, viewport.codeFoldingWidth, 0, nonDocumentLineIndex);
 			if (drawLeadingMiniMap) mMiniMapState.renderer().drawGutter(gutterBackground, y, miniMapRows, size.x, miniMapViewportFor(true), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
 			if (drawTrailingMiniMap) mMiniMapState.renderer().drawGutter(gutterBackground, y, miniMapRows, size.x, miniMapViewportFor(false), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
-			if (drawEofMarker) formatSyntaxLine(gutterBackground, virtualLineIndex, virtualLineIndex, MRSyntaxLineResult(), delta.x, textWidth, viewport.textLeft, false, true, editSettings.showEofMarkerEmoji);
+			if (drawEofMarker) formatSyntaxLine(colors, gutterBackground, virtualLineIndex, virtualLineIndex, MRSyntaxLineResult(), delta.x, textWidth, viewport.textLeft, false, true, editSettings.showEofMarkerEmoji);
 			if (mBlockDragPreview != nullptr) drawBlockDragPreview(gutterBackground, virtualLineIndex, viewport.textLeft, textWidth);
 			writeBuf(0, y + viewport.topInset, size.x, 1, gutterBackground);
 		}
 	}
-	if (editSettings.formatRuler && viewport.topInset > 0) drawFormatRulerOverlay(viewport, editSettings);
+	if (editSettings.formatRuler && viewport.topInset > 0) drawFormatRulerOverlay(colors, viewport, editSettings);
 	for (int y = 0; y < textRows; ++y) {
 		TDrawBuffer buffer;
 		const std::size_t visibleLineIndex = topLine + static_cast<std::size_t>(y);
@@ -678,7 +626,7 @@ void MRFileEditor::draw() {
 		const std::size_t currentLineIndex = lineIndex;
 		const bool isDocumentLine = exactLineCountKnown ? currentLineIndex < exactLineCount : (linePtr < mBufferModel.length() || (mBufferModel.length() == 0 && currentLineIndex == 0));
 		const std::size_t currentLinePtr = isDocumentLine ? linePtr : currentLineIndex;
-		MRSyntaxLineResult syntaxLine;
+		const MRSyntaxLineResult *syntaxLine = &emptySyntax;
 		buffer.moveChar(0, ' ', editorTextFill, static_cast<ushort>(std::max(0, size.x)));
 		if (showLineNumbers) {
 			std::size_t displayLineNumber = currentLineIndex + 1;
@@ -687,25 +635,22 @@ void MRFileEditor::draw() {
 				    mBufferModel.exactLineCountKnown() ? std::max<std::size_t>(1, mBufferModel.lineCount()) : std::max<std::size_t>(1, mBufferModel.estimatedLineCount());
 				if (currentLineIndex < totalLineCount) displayLineNumber = totalLineCount - currentLineIndex;
 			}
-			drawLineNumberGutter(buffer, displayLineNumber, isDocumentLine, viewport.lineNumberX, viewport.lineNumberWidth, zeroFillLineNumbers, currentLineIndex);
+			drawLineNumberGutter(colors, buffer, displayLineNumber, isDocumentLine, viewport.lineNumberX, viewport.lineNumberWidth, zeroFillLineNumbers, currentLineIndex);
 		}
-		if (drawLeadingDiffGutter) drawFileCompareGutter(buffer, viewport.fileCompareLeadingGutterX, viewport.fileCompareLeadingGutterWidth, currentLineIndex);
-		if (drawTrailingDiffGutter) drawFileCompareGutter(buffer, viewport.fileCompareTrailingGutterX, viewport.fileCompareTrailingGutterWidth, currentLineIndex);
-		drawDebugGutter(buffer, viewport.debugGutterX, viewport.debugGutterWidth, currentLineIndex);
-		if (drawCodeFolding) drawCodeFoldingGutter(buffer, viewport.codeFoldingX, viewport.codeFoldingWidth, isDocumentLine ? currentLinePtr : 0, currentLineIndex);
+		if (drawLeadingDiffGutter) drawFileCompareGutter(colors, buffer, viewport.fileCompareLeadingGutterX, viewport.fileCompareLeadingGutterWidth, currentLineIndex);
+		if (drawTrailingDiffGutter) drawFileCompareGutter(colors, buffer, viewport.fileCompareTrailingGutterX, viewport.fileCompareTrailingGutterWidth, currentLineIndex);
+		drawDebugGutter(colors, buffer, viewport.debugGutterX, viewport.debugGutterWidth, currentLineIndex);
+		if (drawCodeFolding) drawCodeFoldingGutter(colors, buffer, viewport.codeFoldingX, viewport.codeFoldingWidth, isDocumentLine ? currentLinePtr : 0, currentLineIndex);
 		if (drawLeadingMiniMap) mMiniMapState.renderer().drawGutter(buffer, y, miniMapRows, size.x, miniMapViewportFor(true), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
 		if (drawTrailingMiniMap) mMiniMapState.renderer().drawGutter(buffer, y, miniMapRows, size.x, miniMapViewportFor(false), totalLines, topLine, miniMapUseBraille, viewportMarkerGlyph, miniMapPalette, miniMapOverlay);
 		if (syntaxEnabled && isDocumentLine) {
 			std::map<std::size_t, MRSyntaxCacheEntry>::const_iterator found = mSyntaxState.tokenCache().find(currentLinePtr);
-			const bool statefulCacheReady = !statefulSyntax || syntaxWarmedLineRangeCovered(currentLineIndex, currentLineIndex + 1);
-
-			// A cache entry outside an authoritative range is still useful as a stale
-			// visual projection while the post-edit state is being recomputed.
-			if (found != mSyntaxState.tokenCache().end() && (statefulCacheReady || statefulSyntax)) syntaxLine = found->second.syntaxLine;
+			// While a stateful edit is being recomputed, the last projection remains visible.
+			if (found != mSyntaxState.tokenCache().end()) syntaxLine = &found->second.syntaxLine;
 		}
-		const bool eofLineStartVerified = !exactLineCountKnown || mBufferModel.lineStartByIndex(currentLineIndex) == currentLinePtr;
-		const bool drawEofMarker = editSettings.showEofMarker && isDocumentLine && currentLinePtr == mBufferModel.length() && eofLineStartVerified;
-		formatSyntaxLine(buffer, currentLinePtr, currentLineIndex, syntaxLine, delta.x, textWidth, viewport.textLeft, isDocumentLine, drawEofMarker, drawEofMarker && editSettings.showEofMarkerEmoji);
+		const bool drawEofMarker = editSettings.showEofMarker && isDocumentLine && currentLinePtr == mBufferModel.length() &&
+		                           (!exactLineCountKnown || mBufferModel.lineStartByIndex(currentLineIndex) == currentLinePtr);
+		formatSyntaxLine(colors, buffer, currentLinePtr, currentLineIndex, *syntaxLine, delta.x, textWidth, viewport.textLeft, isDocumentLine, drawEofMarker, drawEofMarker && editSettings.showEofMarkerEmoji);
 		if (mBlockDragPreview != nullptr) drawBlockDragPreview(buffer, currentLineIndex, viewport.textLeft, textWidth);
 		writeBuf(0, y + viewport.topInset, size.x, 1, buffer);
 		const MRFoldSpan *closedFold = foldedView ? mFoldState.effectiveClosedFoldStartingAt(lineIndex) : nullptr;
@@ -721,7 +666,7 @@ void MRFileEditor::draw() {
 	updateIndicator();
 }
 
-void MRFileEditor::drawLineNumberGutter(TDrawBuffer &b, std::size_t lineNumber, bool showNumber, int drawX, int width, bool zeroFill, std::size_t) {
+void MRFileEditor::drawLineNumberGutter(const DrawColors &colors, TDrawBuffer &b, std::size_t lineNumber, bool showNumber, int drawX, int width, bool zeroFill, std::size_t) {
 	TColorAttr color = static_cast<TColorAttr>(getColor(0x0606));
 	TColorAttr configured;
 	char numberBuffer[32];
@@ -730,7 +675,7 @@ void MRFileEditor::drawLineNumberGutter(TDrawBuffer &b, std::size_t lineNumber, 
 	int numberWidth = width;
 
 	if (width <= 0) return;
-	if (mFileCompareGuttersConfigured && configuredColorSlotOverride(kMrPaletteFileCompareLineNumbers, configured)) color = configured;
+	if (mFileCompareGuttersConfigured && colors.lookup(kMrPaletteFileCompareLineNumbers, configured)) color = configured;
 	b.moveChar(static_cast<ushort>(drawX), ' ', color, static_cast<ushort>(width));
 	if (!showNumber) return;
 	digits = std::max(1, numberWidth);
@@ -740,21 +685,21 @@ void MRFileEditor::drawLineNumberGutter(TDrawBuffer &b, std::size_t lineNumber, 
 	b.moveStr(static_cast<ushort>(numberX), numberBuffer, color, static_cast<ushort>(numberWidth));
 }
 
-void MRFileEditor::drawFileCompareGutter(TDrawBuffer &b, int drawX, int width, std::size_t lineIndex) {
+void MRFileEditor::drawFileCompareGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineIndex) {
 	TColorAttr color = static_cast<TColorAttr>(getColor(0x0606));
 	TColorAttr configured;
 	const unsigned char lineKind = fileCompareLineKindAt(lineIndex);
 
 	if (width <= 0) return;
-	if (configuredColorSlotOverride(kMrPaletteFileCompareLineNumbers, configured)) color = configured;
+	if (colors.lookup(kMrPaletteFileCompareLineNumbers, configured)) color = configured;
 	b.moveChar(static_cast<ushort>(drawX), ' ', color, static_cast<ushort>(width));
 	if (lineKind == mrfclkNone) return;
 	const unsigned char slot = fileCompareGutterPaletteSlot(lineKind);
-	if (slot != 0 && configuredColorSlotOverride(slot, configured)) color = configured;
+	if (slot != 0 && colors.lookup(slot, configured)) color = configured;
 	b.moveChar(static_cast<ushort>(drawX), fileCompareGutterGlyph(lineKind), color, 1);
 }
 
-void MRFileEditor::drawDebugGutter(TDrawBuffer &b, int drawX, int width, std::size_t lineIndex) {
+void MRFileEditor::drawDebugGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineIndex) {
 	TColorAttr configured;
 	TColorAttr color = static_cast<TColorAttr>(getColor(0x0606));
 	const bool instructionLine = mDebuggerInstructionLineValid && mDebuggerInstructionLine == lineIndex;
@@ -767,31 +712,31 @@ void MRFileEditor::drawDebugGutter(TDrawBuffer &b, int drawX, int width, std::si
 	b.moveChar(static_cast<ushort>(drawX), ' ', color, static_cast<ushort>(width));
 	if (!instructionLine && !breakpointLine && !breakpointInactiveLine && !breakpointUnboundLine) return;
 	if (instructionLine) {
-		if (configuredColorSlotOverride(kMrPaletteDebuggerInstructionPointer, configured)) color = configured;
+		if (colors.lookup(kMrPaletteDebuggerInstructionPointer, configured)) color = configured;
 		else
 			color = static_cast<TColorAttr>(0xE0);
 		b.moveChar(static_cast<ushort>(drawX), '\x10', color, 1);
 		return;
 	}
 	if (breakpointLine) {
-		if (configuredColorSlotOverride(breakpointAsserted ? kMrPaletteDebuggerBreakpointAsserted : kMrPaletteDebuggerBreakpointActive, configured)) color = configured;
+		if (colors.lookup(breakpointAsserted ? kMrPaletteDebuggerBreakpointAsserted : kMrPaletteDebuggerBreakpointActive, configured)) color = configured;
 		else
 			color = static_cast<TColorAttr>(breakpointAsserted ? 0x5E : 0x4E);
 		b.moveChar(static_cast<ushort>(drawX), '\x07', color, 1);
 		return;
 	}
 	if (breakpointInactiveLine) {
-		if (configuredColorSlotOverride(kMrPaletteDebuggerBreakpointInactive, configured)) color = configured;
+		if (colors.lookup(kMrPaletteDebuggerBreakpointInactive, configured)) color = configured;
 		else
 			color = static_cast<TColorAttr>(0x18);
-	} else if (configuredColorSlotOverride(kMrPaletteDebuggerBreakpointUnbound, configured))
+	} else if (colors.lookup(kMrPaletteDebuggerBreakpointUnbound, configured))
 		color = configured;
 	else
 		color = static_cast<TColorAttr>(0x4C);
 	b.moveChar(static_cast<ushort>(drawX), '\x07', color, 1);
 }
 
-void MRFileEditor::drawCodeFoldingGutter(TDrawBuffer &b, int drawX, int width, std::size_t lineStart, std::size_t lineIndex) {
+void MRFileEditor::drawCodeFoldingGutter(const DrawColors &colors, TDrawBuffer &b, int drawX, int width, std::size_t lineStart, std::size_t lineIndex) {
 	TColorAttr configured;
 	TColorAttr color = static_cast<TColorAttr>(getColor(0x0606));
 	TColorAttr markerColor = color;
@@ -809,9 +754,9 @@ void MRFileEditor::drawCodeFoldingGutter(TDrawBuffer &b, int drawX, int width, s
 
 	static_cast<void>(lineStart);
 	if (width <= 0) return;
-	if (configuredColorSlotOverride(kMrPaletteCodeFolding, configured)) color = configured;
+	if (colors.lookup(kMrPaletteCodeFolding, configured)) color = configured;
 	markerColor = color;
-	if (configuredColorSlotOverride(kMrPaletteCodeFoldingMarker, configured)) markerColor = configured;
+	if (colors.lookup(kMrPaletteCodeFoldingMarker, configured)) markerColor = configured;
 	b.moveChar(static_cast<ushort>(drawX), ' ', color, static_cast<ushort>(width));
 	if (mBufferModel.exactLineCountKnown() && lineIndex >= std::max<std::size_t>(1, mBufferModel.lineCount())) return;
 	for (const MRFoldSpan &span : mFoldState.visibleState().spans) {

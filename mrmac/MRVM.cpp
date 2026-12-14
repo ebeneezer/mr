@@ -269,13 +269,9 @@ void VirtualMachine::appendLogLine(const std::string &line, bool important) {
 	}
 }
 
-void VirtualMachine::push(const Value &value) {
-	stack.push_back(value);
-}
-
 VirtualMachine::Value VirtualMachine::pop() {
 	if (!stack.empty()) {
-		Value value = stack.back();
+		Value value = std::move(stack.back());
 		stack.pop_back();
 		return value;
 	}

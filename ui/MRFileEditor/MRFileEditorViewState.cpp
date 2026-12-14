@@ -14,7 +14,7 @@ bool scrollBarHasRange(const TScrollBar *scrollBar) noexcept {
 
 } // namespace
 
-MRMiniMapRenderer::Palette MRFileEditor::resolveMiniMapPalette() {
+MRMiniMapRenderer::Palette MRFileEditor::resolveMiniMapPalette(const DrawColors &colors) {
 	MRMiniMapRenderer::Palette palette;
 	TColorAttr configured;
 	const TColorAttr fallback = static_cast<TColorAttr>(getColor(0x0201));
@@ -25,16 +25,16 @@ MRMiniMapRenderer::Palette MRFileEditor::resolveMiniMapPalette() {
 	const unsigned char findMarkerSlot = fileComparePalette ? kMrPaletteFileCompareMiniMapFindMarker : kMrPaletteMiniMapFindMarker;
 	const unsigned char errorMarkerSlot = fileComparePalette ? kMrPaletteFileCompareMiniMapErrorMarker : kMrPaletteMiniMapErrorMarker;
 
-	palette.normal = configuredColorSlotOverride(normalSlot, configured) ? configured : fallback;
-	palette.viewport = configuredColorSlotOverride(viewportSlot, configured) ? configured : palette.normal;
-	palette.changed = configuredColorSlotOverride(changedSlot, configured) ? configured : palette.normal;
-	palette.findMarker = configuredColorSlotOverride(findMarkerSlot, configured) ? configured : palette.normal;
-	palette.errorMarker = configuredColorSlotOverride(errorMarkerSlot, configured) ? configured : palette.normal;
-	palette.warningMarker = configuredColorSlotOverride(kMrPaletteMessageWarning, configured) ? configured : palette.changed;
-	palette.diffEqual = configuredColorSlotOverride(kMrPaletteFileCompareMiniMapEqual, configured) ? configured : palette.normal;
-	palette.diffMissing = configuredColorSlotOverride(kMrPaletteFileCompareMiniMapMissing, configured) ? configured : palette.errorMarker;
-	palette.diffInsert = configuredColorSlotOverride(kMrPaletteFileCompareMiniMapInsert, configured) ? configured : palette.warningMarker;
-	palette.diffOffset = configuredColorSlotOverride(kMrPaletteFileCompareMiniMapOffset, configured) ? configured : palette.normal;
+	palette.normal = colors.lookup(normalSlot, configured) ? configured : fallback;
+	palette.viewport = colors.lookup(viewportSlot, configured) ? configured : palette.normal;
+	palette.changed = colors.lookup(changedSlot, configured) ? configured : palette.normal;
+	palette.findMarker = colors.lookup(findMarkerSlot, configured) ? configured : palette.normal;
+	palette.errorMarker = colors.lookup(errorMarkerSlot, configured) ? configured : palette.normal;
+	palette.warningMarker = colors.lookup(kMrPaletteMessageWarning, configured) ? configured : palette.changed;
+	palette.diffEqual = colors.lookup(kMrPaletteFileCompareMiniMapEqual, configured) ? configured : palette.normal;
+	palette.diffMissing = colors.lookup(kMrPaletteFileCompareMiniMapMissing, configured) ? configured : palette.errorMarker;
+	palette.diffInsert = colors.lookup(kMrPaletteFileCompareMiniMapInsert, configured) ? configured : palette.warningMarker;
+	palette.diffOffset = colors.lookup(kMrPaletteFileCompareMiniMapOffset, configured) ? configured : palette.normal;
 	return palette;
 }
 

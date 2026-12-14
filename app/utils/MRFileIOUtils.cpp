@@ -141,56 +141,6 @@ std::size_t trimmedTrailingWhitespaceLength(std::string_view text) noexcept {
 #endif
 }
 
-[[maybe_unused]] bool containsTabScalar(std::string_view text) noexcept {
-	for (char ch : text)
-		if (ch == '\t') return true;
-	return false;
-}
-
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__clang__) || defined(__GNUC__))
-__attribute__((target("avx2")))
-bool containsTabAvx2(std::string_view text) noexcept {
-	const __m256i tab = _mm256_set1_epi8('\t');
-	std::size_t i = 0;
-	const std::size_t size = text.size();
-
-	for (; i + 32 <= size; i += 32) {
-		const __m256i bytes = _mm256_loadu_si256(reinterpret_cast<const __m256i *>(text.data() + i));
-		if (_mm256_movemask_epi8(_mm256_cmpeq_epi8(bytes, tab)) != 0) return true;
-	}
-	for (; i < size; ++i)
-		if (text[i] == '\t') return true;
-	return false;
-}
-#endif
-
-#if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
-bool containsTabSse2(std::string_view text) noexcept {
-	const __m128i tab = _mm_set1_epi8('\t');
-	std::size_t i = 0;
-	const std::size_t size = text.size();
-
-	for (; i + 16 <= size; i += 16) {
-		const __m128i bytes = _mm_loadu_si128(reinterpret_cast<const __m128i *>(text.data() + i));
-		if (_mm_movemask_epi8(_mm_cmpeq_epi8(bytes, tab)) != 0) return true;
-	}
-	for (; i < size; ++i)
-		if (text[i] == '\t') return true;
-	return false;
-}
-#endif
-
-bool containsTab(std::string_view text) noexcept {
-#if (defined(__x86_64__) || defined(__i386__)) && (defined(__clang__) || defined(__GNUC__))
-	if (__builtin_cpu_supports("avx2")) return containsTabAvx2(text);
-#endif
-#if defined(__SSE2__) && (defined(__x86_64__) || defined(__i386__))
-	return containsTabSse2(text);
-#else
-	return containsTabScalar(text);
-#endif
-}
-
 void appendOutputBytes(MRTextSaveStreamState &state, std::string &output, const char *data, std::size_t length) {
 	if (data == nullptr || length == 0) return;
 	output.append(data, length);
@@ -204,23 +154,18 @@ void appendOutputByte(MRTextSaveStreamState &state, std::string &output, char by
 	state.lastEmittedByte = static_cast<unsigned char>(byte);
 }
 
-void appendExpandedTabs(std::string_view line, int tabSize, std::string &expanded) {
+void appendExpandedTabs(std::string_view line, std::size_t tab, int tabSize, std::string &expanded) {
 	const std::size_t tabWidth = static_cast<std::size_t>(std::max(1, tabSize));
-	std::size_t visualColumn = 0;
-
+	std::size_t start = 0;
 	expanded.clear();
 	expanded.reserve(line.size());
-	for (char ch : line) {
-		if (ch == '\t') {
-			std::size_t width = tabWidth - (visualColumn % tabWidth);
-			if (width == 0) width = tabWidth;
-			expanded.append(width, ' ');
-			visualColumn += width;
-			continue;
-		}
-		expanded.push_back(ch);
-		++visualColumn;
-	}
+	do {
+		expanded.append(line.data() + start, tab - start);
+		expanded.append(tabWidth - expanded.size() % tabWidth, ' ');
+		start = tab + 1;
+		tab = line.find('\t', start);
+	} while (tab != std::string_view::npos);
+	expanded.append(line.data() + start, line.size() - start);
 }
 
 void appendLineEnding(MRTextSaveStreamState &state, std::string &output, const MRTextSaveOptions &options, bool eofLine) {
@@ -235,11 +180,14 @@ void appendLineEnding(MRTextSaveStreamState &state, std::string &output, const M
 void appendNormalizedLine(MRTextSaveStreamState &state, std::string &output, std::string_view line, const MRTextSaveOptions &options, bool eofLine) {
 	std::string_view normalizedLine = line;
 
-	if (!options.useTabs && containsTab(normalizedLine)) {
-		appendExpandedTabs(normalizedLine, options.tabSize, state.expandedScratch);
-		normalizedLine = state.expandedScratch;
+	if (!options.useTabs) {
+		const std::size_t tab = line.find('\t');
+		if (tab != std::string_view::npos) {
+			appendExpandedTabs(line, tab, options.tabSize, state.expandedScratch);
+			normalizedLine = state.expandedScratch;
+		}
 	}
-	if (options.truncateTrailingWhitespace) {
+	if (options.truncateTrailingWhitespace && !normalizedLine.empty() && isTrimWhitespaceByte(static_cast<unsigned char>(normalizedLine.back()))) {
 		const std::size_t trimmed = trimmedTrailingWhitespaceLength(normalizedLine);
 		normalizedLine = normalizedLine.substr(0, trimmed);
 	}
@@ -256,23 +204,6 @@ void stageParsedLine(MRTextSaveStreamState &state, std::string &output, const MR
 	state.bufferedLine.swap(state.currentLine);
 	state.currentLine.clear();
 	state.hasBufferedLine = true;
-}
-
-void processNormalizedByte(unsigned char byte, MRTextSaveStreamState &state, std::string &output, const MRTextSaveOptions &options) {
-	if (state.pendingCarriageReturn) {
-		state.pendingCarriageReturn = false;
-		stageParsedLine(state, output, options);
-		if (byte == static_cast<unsigned char>('\n')) return;
-	}
-	if (byte == static_cast<unsigned char>('\r')) {
-		state.pendingCarriageReturn = true;
-		return;
-	}
-	if (byte == static_cast<unsigned char>('\n')) {
-		stageParsedLine(state, output, options);
-		return;
-	}
-	state.currentLine.push_back(static_cast<char>(byte));
 }
 
 } // namespace
@@ -468,17 +399,46 @@ void appendNormalizedTextSaveChunk(std::string_view chunk, const MRTextSaveOptio
 		return;
 	}
 
-	for (char ch : chunk) {
-		const unsigned char byte = static_cast<unsigned char>(ch);
-		if (state.deferredCtrlZ) {
-			processNormalizedByte(kCtrlZ, state, output, options);
-			state.deferredCtrlZ = false;
+	// Only the final Ctrl-Z in the entire stream is an EOF marker.
+	if (state.deferredCtrlZ) {
+		if (state.pendingCarriageReturn) {
+			state.pendingCarriageReturn = false;
+			stageParsedLine(state, output, options);
 		}
-		if (byte == kCtrlZ) {
-			state.deferredCtrlZ = true;
-			continue;
+		state.currentLine.push_back(static_cast<char>(kCtrlZ));
+	}
+	state.deferredCtrlZ = static_cast<unsigned char>(chunk.back()) == kCtrlZ;
+	if (state.deferredCtrlZ) chunk.remove_suffix(1);
+	if (chunk.empty()) return;
+
+	if (state.pendingCarriageReturn) {
+		state.pendingCarriageReturn = false;
+		stageParsedLine(state, output, options);
+		if (chunk.front() == '\n') chunk.remove_prefix(1);
+	}
+
+	// Bound each LF search by the next CR, so neither delimiter is rescanned.
+	while (!chunk.empty()) {
+		const std::size_t cr = chunk.find('\r');
+		const std::size_t end = cr == std::string_view::npos ? chunk.size() : cr;
+		std::size_t start = 0;
+		while (start < end) {
+			const void *lf = std::memchr(chunk.data() + start, '\n', end - start);
+			if (lf == nullptr) break;
+			const std::size_t offset = static_cast<const char *>(lf) - chunk.data();
+			state.currentLine.append(chunk.data() + start, offset - start);
+			stageParsedLine(state, output, options);
+			start = offset + 1;
 		}
-		processNormalizedByte(byte, state, output, options);
+		if (start < end) state.currentLine.append(chunk.data() + start, end - start);
+		if (cr == std::string_view::npos) break;
+		chunk.remove_prefix(cr + 1);
+		if (chunk.empty()) {
+			state.pendingCarriageReturn = true;
+			break;
+		}
+		stageParsedLine(state, output, options);
+		if (chunk.front() == '\n') chunk.remove_prefix(1);
 	}
 }
 

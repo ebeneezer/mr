@@ -631,15 +631,12 @@ void TextDocument::ensureMaterialized() const noexcept {
 
 	mMaterializedText.clear();
 	mMaterializedText.reserve(mLength);
-	if (mPieces != nullptr)
-		for (const auto &piece : *mPieces)
-			mMaterializedText += pieceText(piece);
+	const std::size_t count = pieceCount();
+	for (std::size_t i = 0; i < count; ++i) {
+		const PieceChunkView chunk = pieceChunk(i);
+		if (chunk.length != 0) mMaterializedText.append(chunk.data, chunk.length);
+	}
 	mCacheDirty = false;
-}
-
-std::string TextDocument::pieceText(const Piece &piece) const {
-	if (piece.source == BufferKind::Original) return mMappedOriginal.mapped() ? mMappedOriginal.sliceText(piece.span) : (mOriginalBuffer != nullptr ? mOriginalBuffer->substr(piece.span.start, piece.span.length) : std::string());
-	return mAddBuffer.sliceText(piece.span);
 }
 
 const char *TextDocument::originalData() const noexcept {

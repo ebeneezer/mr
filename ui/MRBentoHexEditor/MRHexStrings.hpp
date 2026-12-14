@@ -19,6 +19,6 @@ struct MRHexStringCell {
 	char text[5];
 };
 
-[[nodiscard]] MRHexStringCell mrHexStringCellAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset) noexcept;
+[[nodiscard]] MRHexStringCell mrHexStringCellAt(const MRTextBufferModel::ReadSnapshot &snapshot, std::size_t offset, bool classifyTerminator = true) noexcept;
 
 #endif
