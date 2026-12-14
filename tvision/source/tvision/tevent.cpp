@@ -371,15 +371,27 @@ void TEventQueue::getKeyOrPasteEvent( TEvent &ev ) noexcept
 {
     if( getPasteEvent( ev ) )
         return;
-    if( keyEventCount == 0 )
+    // Probe for a continuation before delivering the last key of an
+    // inferred paste. Waiting for more input first would turn the next
+    // independently typed Enter or Tab into pasted text.
+    const bool refill = pasteState && keyEventCount == 1;
+    if( keyEventCount == 0 || refill )
         {
+        if( refill )
+            {
+            ev = keyEventQueue[keyEventIndex];
+            keyEventCount = 0;
+            }
         int firstNonText = minPasteEventCount;
         for( int i = 0; i < minPasteEventCount; ++i )
             {
             if( !readKeyPress( keyEventQueue[i] ) )
                 break;
             ++keyEventCount;
-            if( !isTextEvent( keyEventQueue[i] ) )
+            // The terminal already identifies bracketed paste. Do not
+            // extend the heuristic across its closing delimiter.
+            if( !isTextEvent( keyEventQueue[i] ) ||
+                (keyEventQueue[i].keyDown.controlKeyState & kbPaste) != 0 )
                 {
                 firstNonText = i;
                 break;
@@ -395,6 +407,8 @@ void TEventQueue::getKeyOrPasteEvent( TEvent &ev ) noexcept
         if( keyEventCount < minPasteEventCount || firstNonText < minPasteEventCount )
             pasteState = False;
         keyEventIndex = 0;
+        if( refill )
+            return;
         }
     if( keyEventCount != 0 )
         {
