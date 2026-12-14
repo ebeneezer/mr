@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string_view>
 #include <vector>
 
@@ -23,19 +24,11 @@ bool nextOverlayDisplayChar(TStringView text, std::size_t &index, std::size_t &w
 	return TText::next(text, index, width);
 }
 
-bool overlayRatioCellInRange(int from, int to, int viewportWidth, int cellIndex, int cellCount) noexcept {
-	if (from < 0 || to <= 0 || from >= to || viewportWidth <= 0 || cellCount <= 0) return false;
-	const long long cellLeft = static_cast<long long>(cellIndex) * viewportWidth;
-	const long long cellRight = static_cast<long long>(cellIndex + 1) * viewportWidth;
-	const long long contentLeft = static_cast<long long>(from) * cellCount;
-	const long long contentRight = static_cast<long long>(to) * cellCount;
-	return cellRight > contentLeft && cellLeft < contentRight;
-}
-
 void normalizeOverlayLineMasks(MRMiniMapRenderer::OverlayState::LineMasks &masks) {
-	std::sort(masks.begin(), masks.end(), [](const MRMiniMapRenderer::OverlayState::LineMask &left, const MRMiniMapRenderer::OverlayState::LineMask &right) {
+	auto earlier = [](const MRMiniMapRenderer::OverlayState::LineMask &left, const MRMiniMapRenderer::OverlayState::LineMask &right) {
 		return left.lineIndex < right.lineIndex;
-	});
+	};
+	if (!std::is_sorted(masks.begin(), masks.end(), earlier)) std::sort(masks.begin(), masks.end(), earlier);
 	std::size_t write = 0;
 	for (const MRMiniMapRenderer::OverlayState::LineMask &mask : masks) {
 		if (write != 0 && masks[write - 1].lineIndex == mask.lineIndex)
@@ -60,41 +53,59 @@ std::shared_ptr<const MRMiniMapRenderer::OverlayState> MRMiniMapRenderer::comput
 	auto rangeMaskForLineSlice = [&](std::string_view lineText, std::size_t sliceStart, std::size_t sliceEnd) {
 		if (sliceEnd <= sliceStart || sliceStart >= lineText.size() || dotColumns <= 0) return std::uint64_t(0);
 		sliceEnd = std::min(sliceEnd, lineText.size());
+		const TStringView text(lineText.data(), lineText.size());
 		std::size_t index = 0;
-		int visualColumn = 0;
-		std::uint64_t mask = 0;
-		while (index < lineText.size()) {
-			const std::size_t current = index;
-			std::size_t next = index;
+		int from = 0;
+		int to = 0;
+		while (index < sliceEnd && to < normalizedViewportWidth) {
 			std::size_t width = 0;
-			if (!nextOverlayDisplayChar(TStringView(lineText.data(), lineText.size()), next, width, visualColumn, settings)) break;
-			if (next > sliceStart && current < sliceEnd) {
-				const int from = visualColumn;
-				const int to = visualColumn + static_cast<int>(width);
-				for (int dotColumn = 0; dotColumn < std::min(dotColumns, 64); ++dotColumn)
-					if (overlayRatioCellInRange(from, to, normalizedViewportWidth, dotColumn, dotColumns)) mask |= 1ULL << dotColumn;
-			}
-			visualColumn += static_cast<int>(width);
-			index = next;
+			if (!nextOverlayDisplayChar(text, index, width, to, settings)) break;
+			to += static_cast<int>(std::min<std::size_t>(width, normalizedViewportWidth - to));
+			if (index <= sliceStart) from = to;
 		}
-		return mask;
+		if (to <= from) return std::uint64_t(0);
+
+		// Intersect the contiguous display span with the dot grid once.
+		// Round the left edge down and the exclusive right edge up.
+		const std::uint64_t first = static_cast<std::uint64_t>(from) * dotColumns / normalizedViewportWidth;
+		if (first >= 64) return std::uint64_t(0);
+		const std::uint64_t limit = (static_cast<std::uint64_t>(to) * dotColumns + normalizedViewportWidth - 1) / normalizedViewportWidth;
+		const std::uint64_t all = ~std::uint64_t(0);
+		return (all << first) & (all >> (64 - std::min<std::uint64_t>(limit, 64)));
 	};
 
+	// Keep only the current line in this task. Nearby ranges reuse the
+	// reader, while distant or backward jumps seek through the index.
+	constexpr std::size_t maxForwardGap = 4096;
+	std::optional<mr::editor::SnapshotLineReader> lines;
+	std::size_t lineStart = 0;
+	std::size_t lineIndex = 0;
+	std::string_view lineText;
 	auto appendRangeMasks = [&](OverlayState::LineMasks &target, mr::editor::Range range, bool markTouchedBlankLines) {
 		range = range.clamped(length);
 		if (range.end <= range.start) return;
-		for (std::size_t lineStart = snapshot.lineStartByIndex(snapshot.lineIndex(range.start)); lineStart < range.end;) {
-			const std::size_t lineIndex = snapshot.lineIndex(lineStart);
-			if (lineIndex >= totalLines) break;
-			const std::size_t nextLineStart = snapshot.nextLine(lineStart);
-			const std::size_t lineEnd = std::min(nextLineStart, length);
-			const std::size_t sliceStart = range.start > lineStart ? range.start - lineStart : 0;
-			const std::size_t sliceEnd = range.end < lineEnd ? range.end - lineStart : lineEnd - lineStart;
-			std::uint64_t mask = rangeMaskForLineSlice(snapshot.lineText(lineStart), sliceStart, sliceEnd);
-			if (mask == 0 && markTouchedBlankLines) mask = 1ULL;
-			if (mask != 0) target.push_back({lineIndex, mask});
-			if (nextLineStart <= lineStart) break;
-			lineStart = nextLineStart;
+		if (!lines || range.start < lineStart || (range.start > lines->offset() && range.start - lines->offset() > maxForwardGap)) {
+			const std::size_t firstLine = snapshot.lineIndex(range.start);
+			if (firstLine >= totalLines) return;
+			lineIndex = firstLine;
+			lines.emplace(snapshot, lineIndex);
+			lineStart = lines->offset();
+			lineText = lines->next();
+		}
+		while (lineStart < range.end) {
+			const std::size_t next = lines->offset();
+			if (next <= lineStart) break;
+			if (range.start < next) {
+				const std::size_t sliceStart = range.start > lineStart ? range.start - lineStart : 0;
+				const std::size_t sliceEnd = std::min(range.end, next) - lineStart;
+				std::uint64_t mask = rangeMaskForLineSlice(lineText, sliceStart, sliceEnd);
+				if (mask == 0 && markTouchedBlankLines) mask = 1ULL;
+				if (mask != 0) target.push_back({lineIndex, mask});
+			}
+			if (next >= range.end || lineIndex + 1 >= totalLines) break;
+			lineStart = next;
+			++lineIndex;
+			lineText = lines->next();
 		}
 	};
 
