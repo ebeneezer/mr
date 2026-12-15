@@ -40,10 +40,12 @@ MacroDesktopCanvas::MacroDesktopCanvas() {
 }
 
 bool MacroDesktopCanvas::clear() noexcept {
-	if (width == 0 && height == 0 && cells.empty()) return false;
+	if (width == 0 && height == 0) return false;
 	width = 0;
 	height = 0;
-	cells.clear();
+	glyphs.clear();
+	colors.clear();
+	knownCells.clear();
 	return true;
 }
 
@@ -54,73 +56,33 @@ void MacroDesktopCanvas::loadState() {
 	const VirtualMachine::Value runtime = runtimeKv.ensureRoot("MRMACRUNTIME");
 	const VirtualMachine::Value macroScreen = runtimeKv.ensureChild(runtime, "macroScreen");
 	const VirtualMachine::Value desktop = runtimeKv.ensureChild(macroScreen, "desktop");
-	std::string characters;
-	std::string attributes;
-	std::string knownCells;
+	VirtualMachine::Value value;
 
-	width = 0;
-	height = 0;
-	attribute = 0x07;
-	if (store.contains(desktop.hashHandle, "width")) {
-		const VirtualMachine::Value value = store.read(desktop.hashHandle, "width");
-		if (value.type == TYPE_INT) width = value.i;
-	}
-	if (store.contains(desktop.hashHandle, "height")) {
-		const VirtualMachine::Value value = store.read(desktop.hashHandle, "height");
-		if (value.type == TYPE_INT) height = value.i;
-	}
-	if (store.contains(desktop.hashHandle, "drawAttribute")) {
-		const VirtualMachine::Value value = store.read(desktop.hashHandle, "drawAttribute");
-		if (value.type == TYPE_INT && value.i >= 0 && value.i <= 0xFF) attribute = static_cast<uchar>(value.i);
-	}
-	if (store.contains(desktop.hashHandle, "characters")) {
-		const VirtualMachine::Value value = store.read(desktop.hashHandle, "characters");
-		if (value.type == TYPE_STR) characters = value.s;
-	}
-	if (store.contains(desktop.hashHandle, "attributes")) {
-		const VirtualMachine::Value value = store.read(desktop.hashHandle, "attributes");
-		if (value.type == TYPE_STR) attributes = value.s;
-	}
-	if (store.contains(desktop.hashHandle, "known")) {
-		const VirtualMachine::Value value = store.read(desktop.hashHandle, "known");
-		if (value.type == TYPE_STR) knownCells = value.s;
-	}
+	if (store.tryRead(desktop.hashHandle, "drawAttribute", value) && value.type == TYPE_INT && value.i >= 0 && value.i <= 0xFF)
+		attribute = static_cast<uchar>(value.i);
+	if (!store.tryRead(desktop.hashHandle, "width", value) || value.type != TYPE_INT || value.i <= 0) return;
+	const int storedWidth = value.i;
+	if (!store.tryRead(desktop.hashHandle, "height", value) || value.type != TYPE_INT || value.i <= 0) return;
+	const int storedHeight = value.i;
+	if (static_cast<std::size_t>(storedWidth) > std::numeric_limits<std::size_t>::max() / static_cast<std::size_t>(storedHeight)) return;
+	const std::size_t count = static_cast<std::size_t>(storedWidth) * static_cast<std::size_t>(storedHeight);
 
-	if (width <= 0 || height <= 0 || static_cast<std::size_t>(width) > std::numeric_limits<std::size_t>::max() / static_cast<std::size_t>(height)) {
-		width = 0;
-		height = 0;
-		cells.clear();
-		return;
-	}
-	const std::size_t cellCount = static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-	if (characters.size() != cellCount || attributes.size() != cellCount || knownCells.size() != cellCount) {
-		width = 0;
-		height = 0;
-		cells.clear();
-		return;
-	}
-	cells.resize(cellCount);
-	for (std::size_t i = 0; i < cellCount; ++i) {
-		cells[i].ch = characters[i];
-		cells[i].attr = static_cast<uchar>(static_cast<unsigned char>(attributes[i]));
-		cells[i].known = knownCells[i] != '\0';
-	}
+	// Keep the three K/V planes in their native layout for this projection.
+	VirtualMachine::Value characters;
+	VirtualMachine::Value attributes;
+	if (!store.tryRead(desktop.hashHandle, "characters", characters) || characters.type != TYPE_STR || characters.s.size() != count) return;
+	if (!store.tryRead(desktop.hashHandle, "attributes", attributes) || attributes.type != TYPE_STR || attributes.s.size() != count) return;
+	if (!store.tryRead(desktop.hashHandle, "known", value) || value.type != TYPE_STR || value.s.size() != count) return;
+	width = storedWidth;
+	height = storedHeight;
+	glyphs = std::move(characters.s);
+	colors = std::move(attributes.s);
+	knownCells = std::move(value.s);
+	for (char &known : knownCells)
+		known = known != '\0';
 }
 
 void MacroDesktopCanvas::storeState() {
-	std::string characters;
-	std::string attributes;
-	std::string knownCells;
-
-	characters.reserve(cells.size());
-	attributes.reserve(cells.size());
-	knownCells.reserve(cells.size());
-	for (const MacroCell &cell : cells) {
-		characters.push_back(cell.ch);
-		attributes.push_back(static_cast<char>(cell.attr));
-		knownCells.push_back(cell.known ? '\1' : '\0');
-	}
-
 	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
 	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
 	MRVMHashStore &store = runtimeKv.globalStore();
@@ -131,8 +93,8 @@ void MacroDesktopCanvas::storeState() {
 	store.write(desktop.hashHandle, "width", mrvmMakeInt(width));
 	store.write(desktop.hashHandle, "height", mrvmMakeInt(height));
 	store.write(desktop.hashHandle, "drawAttribute", mrvmMakeInt(attribute));
-	store.write(desktop.hashHandle, "characters", mrvmMakeString(characters));
-	store.write(desktop.hashHandle, "attributes", mrvmMakeString(attributes));
+	store.write(desktop.hashHandle, "characters", mrvmMakeString(glyphs));
+	store.write(desktop.hashHandle, "attributes", mrvmMakeString(colors));
 	store.write(desktop.hashHandle, "known", mrvmMakeString(knownCells));
 }
 
@@ -147,20 +109,26 @@ bool MacroDesktopCanvas::ensureGeometry() {
 	int currentHeight = 0;
 	if (!currentGeometry(currentWidth, currentHeight)) return false;
 
-	const bool storedGeometryValid = width > 0 && height > 0 && cells.size() == static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
-	const int nextWidth = storedGeometryValid ? std::max(width, currentWidth) : currentWidth;
-	const int nextHeight = storedGeometryValid ? std::max(height, currentHeight) : currentHeight;
-	if (storedGeometryValid && nextWidth == width && nextHeight == height) return true;
+	const int nextWidth = std::max(width, currentWidth);
+	const int nextHeight = std::max(height, currentHeight);
+	if (nextWidth == width && nextHeight == height) return true;
 
-	std::vector<MacroCell> nextCells(static_cast<std::size_t>(nextWidth) * static_cast<std::size_t>(nextHeight));
-	if (storedGeometryValid) {
-		for (int y = 0; y < height; ++y)
-			for (int x = 0; x < width; ++x)
-				nextCells[static_cast<std::size_t>(y) * static_cast<std::size_t>(nextWidth) + static_cast<std::size_t>(x)] = cells[indexFor(x, y)];
+	const std::size_t count = static_cast<std::size_t>(nextWidth) * static_cast<std::size_t>(nextHeight);
+	std::string nextGlyphs(count, ' ');
+	std::string nextColors(count, '\x07');
+	std::string nextKnown(count, '\0');
+	for (int y = 0; y < height; ++y) {
+		const std::size_t from = indexFor(0, y);
+		const std::size_t to = static_cast<std::size_t>(y) * static_cast<std::size_t>(nextWidth);
+		glyphs.copy(nextGlyphs.data() + to, width, from);
+		colors.copy(nextColors.data() + to, width, from);
+		knownCells.copy(nextKnown.data() + to, width, from);
 	}
 	width = nextWidth;
 	height = nextHeight;
-	cells = std::move(nextCells);
+	glyphs = std::move(nextGlyphs);
+	colors = std::move(nextColors);
+	knownCells = std::move(nextKnown);
 	return true;
 }
 
@@ -169,12 +137,13 @@ std::size_t MacroDesktopCanvas::indexFor(int x, int y) const noexcept {
 }
 
 bool MacroDesktopCanvas::writeCell(int x, int y, char ch, uchar attr) {
-	MacroCell &cell = cells[indexFor(x, y)];
-	const bool changed = !cell.known || cell.ch != ch || cell.attr != attr;
-	cell.ch = ch;
-	cell.attr = attr;
-	cell.known = true;
-	return changed;
+	const std::size_t index = indexFor(x, y);
+	const char color = static_cast<char>(attr);
+	if (knownCells[index] && glyphs[index] == ch && colors[index] == color) return false;
+	glyphs[index] = ch;
+	colors[index] = color;
+	knownCells[index] = '\1';
+	return true;
 }
 
 bool MacroDesktopCanvas::setAttribute(int nextAttribute) noexcept {
@@ -233,13 +202,13 @@ bool MacroDesktopCanvas::blit(int column, int row, int sourceWidth, int sourceHe
 }
 
 void MacroDesktopCanvas::projectRow(int row, int rowWidth, TDrawBuffer &buffer) const {
-	if (row < 0 || row >= height || rowWidth <= 0 || cells.size() != static_cast<std::size_t>(width) * static_cast<std::size_t>(height)) return;
+	if (row < 0 || row >= height || rowWidth <= 0) return;
 	const int projectionWidth = std::min(width, rowWidth);
-	for (int x = 0; x < projectionWidth; ++x) {
-		const MacroCell &cell = cells[indexFor(x, row)];
-		if (!cell.known) continue;
-		buffer.putChar(static_cast<ushort>(x), cell.ch);
-		buffer.putAttribute(static_cast<ushort>(x), TColorAttr(cell.attr));
+	std::size_t index = indexFor(0, row);
+	for (int x = 0; x < projectionWidth; ++x, ++index) {
+		if (!knownCells[index]) continue;
+		buffer.putChar(static_cast<ushort>(x), glyphs[index]);
+		buffer.putAttribute(static_cast<ushort>(x), TColorAttr(static_cast<uchar>(colors[index])));
 	}
 }
 
@@ -305,27 +274,23 @@ MacroCellGrid::MacroCellGrid() {
 }
 
 std::string MacroCellGrid::serializeCells(const std::vector<MacroCell> &values) {
-	std::string encoded;
-
-	encoded.reserve(values.size() * 3);
+	std::string encoded(values.size() * 3, '\0');
+	char *next = encoded.data();
 	for (const MacroCell &cell : values) {
-		encoded.push_back(cell.ch);
-		encoded.push_back(static_cast<char>(cell.attr));
-		encoded.push_back(cell.known ? '\1' : '\0');
+		*next++ = cell.ch;
+		*next++ = static_cast<char>(cell.attr);
+		*next++ = cell.known ? '\1' : '\0';
 	}
 	return encoded;
 }
 
-std::vector<MacroCell> MacroCellGrid::deserializeCells(const std::string &encoded) {
-	std::vector<MacroCell> values;
-
-	values.reserve(encoded.size() / 3);
-	for (std::size_t i = 0; i + 2 < encoded.size(); i += 3) {
-		MacroCell cell;
-		cell.ch = encoded[i];
-		cell.attr = static_cast<uchar>(static_cast<unsigned char>(encoded[i + 1]));
-		cell.known = encoded[i + 2] != '\0';
-		values.push_back(cell);
+std::vector<MacroCell> MacroCellGrid::deserializeCells(std::string_view encoded) {
+	std::vector<MacroCell> values(encoded.size() / 3);
+	const char *next = encoded.data();
+	for (MacroCell &cell : values) {
+		cell.ch = *next++;
+		cell.attr = static_cast<uchar>(*next++);
+		cell.known = *next++ != '\0';
 	}
 	return values;
 }
@@ -342,7 +307,7 @@ bool MacroCellGrid::deserializeSnapshot(const std::string &encoded, MacroScreenB
 	if (separator == std::string::npos) return false;
 	const std::string header = encoded.substr(0, separator);
 	if (std::sscanf(header.c_str(), "%d,%d,%d,%d,%d,%d", &snapshot.width, &snapshot.height, &snapshot.x1, &snapshot.y1, &snapshot.x2, &snapshot.y2) != 6) return false;
-	snapshot.cells = deserializeCells(encoded.substr(separator + 1));
+	snapshot.cells = deserializeCells(std::string_view(encoded).substr(separator + 1));
 	return true;
 }
 
@@ -549,17 +514,26 @@ void MacroCellGrid::markFullProjection() noexcept {
 }
 
 void MacroCellGrid::beginProjectionBatch() noexcept {
-	++projectionBatchDepth;
+	// The facade holds the VM lock. Only the first batch needs to seed the grid.
+	const int depth = mrvmRuntimeStateInt("macroScreen", "projectionBatchDepth", -1);
+	if (depth < 0) {
+		MacroCellGrid grid;
+		++grid.projectionBatchDepth;
+		grid.storeState();
+		return;
+	}
+	mrvmStoreRuntimeStateInt("macroScreen", "projectionBatchDepth", depth + 1);
 }
 
 void MacroCellGrid::endProjectionBatch() noexcept {
-	if (projectionBatchDepth <= 0) return;
-	--projectionBatchDepth;
-	if (projectionBatchDepth == 0 && flushPending) {
+	const int depth = mrvmRuntimeStateInt("macroScreen", "projectionBatchDepth");
+	if (depth <= 0) return;
+	if (depth == 1 && mrvmRuntimeStateInt("macroScreen", "flushPending") != 0) {
 		noteMacroScreenFlush();
 		TScreen::flushScreen();
-		flushPending = false;
+		mrvmStoreRuntimeStateInt("macroScreen", "flushPending", 0);
 	}
+	mrvmStoreRuntimeStateInt("macroScreen", "projectionBatchDepth", depth - 1);
 }
 
 bool MacroCellGrid::hasDirtyRows() const noexcept {

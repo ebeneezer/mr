@@ -93,7 +93,8 @@ bool mrvmModelessUiAppendCanvasHotspot(MRVMRuntimeKv &runtimeKv, const MacroUiCa
 	Value canvases;
 
 	if (hotspot.canvasId.empty() || !findCurrentDialog(runtimeKv, dialog) || !runtimeKv.findChild(dialog, "canvases", canvases)) return false;
-	for (int index = 1; index <= hashReadInt(runtimeKv, canvases, "count", 0); ++index) {
+	const int canvasCount = hashReadInt(runtimeKv, canvases, "count", 0);
+	for (int index = 1; index <= canvasCount; ++index) {
 		Value canvas;
 		MacroUiCanvasSpec canvasSpec;
 
@@ -278,7 +279,8 @@ bool mrvmModelessUiAppendSelectOption(MRVMRuntimeKv &runtimeKv, const std::strin
 	Value selectFields;
 
 	if (fieldId.empty() || option.empty() || !findCurrentDialog(runtimeKv, dialog) || !runtimeKv.findChild(dialog, "selectFields", selectFields)) return false;
-	for (int index = 1; index <= hashReadInt(runtimeKv, selectFields, "count", 0); ++index) {
+	const int selectFieldCount = hashReadInt(runtimeKv, selectFields, "count", 0);
+	for (int index = 1; index <= selectFieldCount; ++index) {
 		Value field;
 		Value options;
 		int optionCount = 0;
@@ -334,7 +336,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 	readButtonSection(runtimeKv, dialog, "buttons", definition.buttons);
 	readDisplaySection(runtimeKv, dialog, "displays", definition.displays);
 	if (runtimeKv.findChild(dialog, "statusFields", statusFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, statusFields, "count", 0); ++index) {
+		const int statusFieldCount = hashReadInt(runtimeKv, statusFields, "count", 0);
+		for (int index = 1; index <= statusFieldCount; ++index) {
 			Value item;
 			const std::string statusId = runtimeKv.findChild(statusFields, std::to_string(index), item) ? hashReadString(runtimeKv, item, "statusId") : std::string();
 			const int displayIndex = statusId.empty() ? 0 : hashReadInt(runtimeKv, item, "displayIndex", 0);
@@ -346,7 +349,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 	readCanvasHotspotSection(runtimeKv, dialog, "canvasHotspots", definition.canvasHotspots);
 	readInputSection(runtimeKv, dialog, "inputs", definition.inputs);
 	if (runtimeKv.findChild(dialog, "textFields", textFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, textFields, "count", 0); ++index) {
+		const int textFieldCount = hashReadInt(runtimeKv, textFields, "count", 0);
+		for (int index = 1; index <= textFieldCount; ++index) {
 			Value item;
 			MacroUiTextFieldSpec textField;
 			const std::string fieldId = runtimeKv.findChild(textFields, std::to_string(index), item) ? hashReadString(runtimeKv, item, "fieldId") : std::string();
@@ -359,7 +363,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 		}
 	}
 	if (runtimeKv.findChild(dialog, "boolFields", boolFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, boolFields, "count", 0); ++index) {
+		const int boolFieldCount = hashReadInt(runtimeKv, boolFields, "count", 0);
+		for (int index = 1; index <= boolFieldCount; ++index) {
 			Value item;
 			MacroUiBoolFieldSpec boolField;
 
@@ -374,7 +379,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 		}
 	}
 	if (runtimeKv.findChild(dialog, "intFields", intFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, intFields, "count", 0); ++index) {
+		const int intFieldCount = hashReadInt(runtimeKv, intFields, "count", 0);
+		for (int index = 1; index <= intFieldCount; ++index) {
 			Value item;
 			MacroUiIntFieldSpec intField;
 
@@ -393,7 +399,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 		}
 	}
 	if (runtimeKv.findChild(dialog, "progressFields", progressFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, progressFields, "count", 0); ++index) {
+		const int progressFieldCount = hashReadInt(runtimeKv, progressFields, "count", 0);
+		for (int index = 1; index <= progressFieldCount; ++index) {
 			Value item;
 			MacroUiProgressFieldSpec progressField;
 
@@ -411,7 +418,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 		}
 	}
 	if (runtimeKv.findChild(dialog, "logFields", logFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, logFields, "count", 0); ++index) {
+		const int logFieldCount = hashReadInt(runtimeKv, logFields, "count", 0);
+		for (int index = 1; index <= logFieldCount; ++index) {
 			Value item;
 			MacroUiLogFieldSpec logField;
 
@@ -429,7 +437,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 		}
 	}
 	if (runtimeKv.findChild(dialog, "selectFields", selectFields)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, selectFields, "count", 0); ++index) {
+		const int selectFieldCount = hashReadInt(runtimeKv, selectFields, "count", 0);
+		for (int index = 1; index <= selectFieldCount; ++index) {
 			Value item;
 			Value options;
 			MacroUiSelectFieldSpec selectField;
@@ -443,9 +452,11 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 			selectField.width = hashReadInt(runtimeKv, item, "width", 20);
 			selectField.height = hashReadInt(runtimeKv, item, "height", 4);
 			selectField.value = hashReadString(runtimeKv, item, "value");
-			if (runtimeKv.findChild(item, "options", options))
-				for (int optionIndex = 1; optionIndex <= hashReadInt(runtimeKv, options, "count", 0); ++optionIndex)
+			if (runtimeKv.findChild(item, "options", options)) {
+				const int optionCount = hashReadInt(runtimeKv, options, "count", 0);
+				for (int optionIndex = 1; optionIndex <= optionCount; ++optionIndex)
 					selectField.options.push_back(hashReadString(runtimeKv, options, std::to_string(optionIndex)));
+			}
 			definition.selectFields.push_back(selectField);
 		}
 	}
@@ -454,7 +465,8 @@ MacroUiDialogDefinition mrvmModelessUiReadDialogDefinition(MRVMRuntimeKv &runtim
 	readListBoxSection(runtimeKv, dialog, "trees", definition.trees);
 	readListBoxSection(runtimeKv, dialog, "tables", definition.tables);
 	if (runtimeKv.findChild(dialog, "modelessButtonMacros", macros)) {
-		for (int index = 1; index <= hashReadInt(runtimeKv, macros, "count", 0); ++index) {
+		const int macroCount = hashReadInt(runtimeKv, macros, "count", 0);
+		for (int index = 1; index <= macroCount; ++index) {
 			Value item;
 			if (!runtimeKv.findChild(macros, std::to_string(index), item)) continue;
 			definition.modelessButtonMacros[hashReadInt(runtimeKv, item, "id", 0)] = hashReadString(runtimeKv, item, "macroSpec");
@@ -492,7 +504,8 @@ bool mrvmModelessUiReadItemList(MRVMRuntimeKv &runtimeKv, const std::string &key
 	values.clear();
 	if (!findStagingChild(runtimeKv, "itemLists", lists)) return false;
 	if (!runtimeKv.findChild(lists, key, list)) return false;
-	for (int index = 1; index <= hashReadInt(runtimeKv, list, "count", 0); ++index)
+	const int listCount = hashReadInt(runtimeKv, list, "count", 0);
+	for (int index = 1; index <= listCount; ++index)
 		values.push_back(hashReadString(runtimeKv, list, std::to_string(index)));
 	return true;
 }

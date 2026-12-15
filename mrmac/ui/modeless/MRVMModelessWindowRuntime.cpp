@@ -277,7 +277,8 @@ bool mrvmModelessUiReadWindowStatusDisplayIndex(MRVMRuntimeKv &runtimeKv, const 
 	if (!findModelessUiChildPath(runtimeKv, {"windows"}, windows)) return false;
 	if (!runtimeKv.findChild(windows, windowId, window)) return false;
 	if (!runtimeKv.findChild(window, "statusFields", statusFields)) return false;
-	for (int index = 1; index <= hashReadInt(runtimeKv, statusFields, "count", 0); ++index) {
+	const int statusFieldCount = hashReadInt(runtimeKv, statusFields, "count", 0);
+	for (int index = 1; index <= statusFieldCount; ++index) {
 		Value item;
 
 		if (!runtimeKv.findChild(statusFields, std::to_string(index), item)) continue;
@@ -545,7 +546,8 @@ bool mrvmModelessUiStoreWindowSelectFieldValue(MRVMRuntimeKv &runtimeKv, const s
 	if (!runtimeKv.findChild(windows, windowId, window)) return false;
 	if (!runtimeKv.findChild(window, "selectFields", selectFields)) return false;
 	if (!runtimeKv.findChild(selectFields, fieldId, field) || !runtimeKv.findChild(field, "options", options)) return false;
-	for (int index = 1; index <= hashReadInt(runtimeKv, options, "count", 0); ++index)
+	const int optionCount = hashReadInt(runtimeKv, options, "count", 0);
+	for (int index = 1; index <= optionCount; ++index)
 		if (hashReadString(runtimeKv, options, std::to_string(index)) == value) {
 			if (hashReadString(runtimeKv, field, "value") == value) return true;
 			hashWriteString(runtimeKv, field, "value", value);
@@ -769,7 +771,9 @@ bool mrvmModelessUiReadCanvasScene(MRVMRuntimeKv &runtimeKv, const std::string &
 	if (!findModelessCanvas(runtimeKv, windowId, canvasId, canvas)) return false;
 	scene.generation = static_cast<unsigned long>(hashReadInt(runtimeKv, canvas, "generation", 0));
 	if (!runtimeKv.findChild(canvas, "scene", canvasScene)) return true;
-	for (int index = 1; index <= hashReadInt(runtimeKv, canvasScene, "count", 0); ++index) {
+	const int canvasSceneCount = hashReadInt(runtimeKv, canvasScene, "count", 0);
+	if (canvasSceneCount > 0 && canvasSceneCount <= kMaximumCanvasCommandCount) scene.commands.reserve(static_cast<std::size_t>(canvasSceneCount));
+	for (int index = 1; index <= canvasSceneCount; ++index) {
 		Value command;
 		if (runtimeKv.findChild(canvasScene, std::to_string(index), command)) scene.commands.push_back(readCanvasCommand(runtimeKv, command));
 	}

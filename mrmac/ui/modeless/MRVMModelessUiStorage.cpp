@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <utility>
 
 namespace mr {
 namespace modelessui {
@@ -67,12 +68,6 @@ int valueAsInt(const Value &value, int fallback) {
 	return fallback;
 }
 
-std::string valueAsString(const Value &value) {
-	if (value.type == TYPE_STR) return value.s;
-	if (value.type == TYPE_INT) return std::to_string(value.i);
-	return std::string();
-}
-
 void hashWriteInt(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, int value) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
@@ -86,17 +81,17 @@ void hashWriteString(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::str
 }
 
 int hashReadInt(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, int fallback) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-
-	if (!mrvmHashContainsValue(store, store, hash, key)) return fallback;
-	return valueAsInt(mrvmHashReadValue(store, store, hash, key), fallback);
+	Value value;
+	if (!runtimeKv.globalStore().tryRead(hash.hashHandle, key, value)) return fallback;
+	return valueAsInt(value, fallback);
 }
 
 std::string hashReadString(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-
-	if (!mrvmHashContainsValue(store, store, hash, key)) return std::string();
-	return valueAsString(mrvmHashReadValue(store, store, hash, key));
+	Value value;
+	if (!runtimeKv.globalStore().tryRead(hash.hashHandle, key, value)) return std::string();
+	if (value.type == TYPE_STR) return std::move(value.s);
+	if (value.type == TYPE_INT) return std::to_string(value.i);
+	return std::string();
 }
 
 Value ensureModelessUiRoot(MRVMRuntimeKv &runtimeKv) {
@@ -322,7 +317,8 @@ void readLabelSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const char 
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readLabelHash(runtimeKv, item));
 	}
@@ -332,7 +328,8 @@ void readButtonSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const char
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readButtonHash(runtimeKv, item));
 	}
@@ -342,7 +339,8 @@ void readDisplaySection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const cha
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readDisplayHash(runtimeKv, item));
 	}
@@ -352,7 +350,8 @@ void readCanvasSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const char
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readCanvasHash(runtimeKv, item));
 	}
@@ -362,7 +361,8 @@ void readCanvasHotspotSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, con
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readCanvasHotspotHash(runtimeKv, item));
 	}
@@ -372,7 +372,8 @@ void readInputSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const char 
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readInputHash(runtimeKv, item));
 	}
@@ -382,7 +383,8 @@ void readListBoxSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const cha
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readListBoxHash(runtimeKv, item));
 	}
@@ -392,7 +394,8 @@ void readGridSection(MRVMRuntimeKv &runtimeKv, const Value &dialog, const char *
 	Value section;
 
 	if (!runtimeKv.findChild(dialog, sectionName, section)) return;
-	for (int index = 1; index <= hashReadInt(runtimeKv, section, "count", 0); ++index) {
+	const int count = hashReadInt(runtimeKv, section, "count", 0);
+	for (int index = 1; index <= count; ++index) {
 		Value item;
 		if (runtimeKv.findChild(section, std::to_string(index), item)) items.push_back(readGridHash(runtimeKv, item));
 	}

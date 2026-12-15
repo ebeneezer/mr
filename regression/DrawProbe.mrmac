@@ -1,0 +1,11 @@
+$MACRO DrawProbe FROM EDIT;
+DEF_INT(I);
+PUT_BOX(10,5,72,20,14,1,'Viewport',1);
+WRITE('BEGINQXZ', 11, 6, 15, 1);
+I := 1;
+WHILE I <= 2400 DO
+    WRITE('Progress step ' + STR(I), 11, 9, 15, 1);
+    I := I + 1;
+END;
+WRITE('DONEQXZ', 11, 12, 15, 1);
+END_MACRO;

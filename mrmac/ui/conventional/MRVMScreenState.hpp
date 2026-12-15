@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -46,7 +47,9 @@ class MacroDesktopCanvas {
 	int width = 0;
 	int height = 0;
 	uchar attribute = 0x07;
-	std::vector<MacroCell> cells;
+	std::string glyphs;
+	std::string colors;
+	std::string knownCells;
 	bool currentGeometry(int &currentWidth, int &currentHeight) const noexcept;
 	bool ensureGeometry();
 	[[nodiscard]] std::size_t indexFor(int x, int y) const noexcept;
@@ -81,8 +84,8 @@ class MacroCellGrid {
 	bool putLineColOverlay(int line, int col, bool haveLine, bool haveCol);
 	bool killBox();
 	void drawKnownCells(MacroCellView &view);
-	void beginProjectionBatch() noexcept;
-	void endProjectionBatch() noexcept;
+	static void beginProjectionBatch() noexcept;
+	static void endProjectionBatch() noexcept;
 	void storeState();
 
   private:
@@ -112,7 +115,7 @@ class MacroCellGrid {
 	[[nodiscard]] bool hasKnownCells() const noexcept;
 	void loadState();
 	static std::string serializeCells(const std::vector<MacroCell> &values);
-	static std::vector<MacroCell> deserializeCells(const std::string &encoded);
+	static std::vector<MacroCell> deserializeCells(std::string_view encoded);
 	static std::string serializeSnapshot(const MacroScreenBoxSnapshot &snapshot);
 	static bool deserializeSnapshot(const std::string &encoded, MacroScreenBoxSnapshot &snapshot);
 

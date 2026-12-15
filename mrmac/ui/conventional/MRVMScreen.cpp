@@ -156,16 +156,12 @@ void mrvmUiTouchScreenMutationEpoch() noexcept {
 
 void mrvmUiBeginMacroScreenBatch() noexcept {
 	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
-	MacroCellGrid grid;
-	grid.beginProjectionBatch();
-	grid.storeState();
+	MacroCellGrid::beginProjectionBatch();
 }
 
 void mrvmUiEndMacroScreenBatch() noexcept {
 	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
-	MacroCellGrid grid;
-	grid.endProjectionBatch();
-	grid.storeState();
+	MacroCellGrid::endProjectionBatch();
 }
 
 std::uint64_t mrvmUiMacroScreenFlushCount() noexcept {
