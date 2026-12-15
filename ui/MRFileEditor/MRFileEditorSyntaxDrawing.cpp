@@ -17,6 +17,10 @@ class LineMarkerCursor {
 			current = std::upper_bound(current, end, lineStart, [](std::size_t pos, const Range &range) { return pos < range.end; });
 	}
 
+	bool intersectsLine(std::size_t lineEnd) const noexcept {
+		return current != end && current->start < lineEnd;
+	}
+
 	bool contains(std::size_t pos) noexcept {
 		while (current != end && current->end <= pos) ++current;
 		return current != end && current->start <= pos;
@@ -138,16 +142,19 @@ std::size_t MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer
 		return lineStart;
 	}
 	lineEnd = mBufferModel.nextLine(lineStart);
-	// A single piece can be borrowed for this draw call. Keep the assembled
-	// line for fragmented documents and provisional offsets inside a line.
+	// Borrow a whole row for this draw call only, even in an edited document.
+	// A row crossing pieces or starting at a provisional offset needs assembly.
 	std::string lineText;
 	TStringView line;
-	const auto chunk = mBufferModel.document().pieceChunk(0);
-	if (chunk.data != nullptr && chunk.length == documentLength && lineStart < lineEnd && mBufferModel.lineStart(lineStart) == lineStart) {
-		std::size_t end = lineEnd;
-		if (chunk.data[end - 1] == '\n') --end;
-		if (end > lineStart && chunk.data[end - 1] == '\r') --end;
-		line = TStringView(chunk.data + lineStart, end - lineStart);
+	const auto &document = mBufferModel.document();
+	std::size_t pieceStart = 0;
+	const auto chunk = document.pieceChunk(document.pieceCount() == 1 ? 0 : document.pieceIndexAt(lineStart, pieceStart));
+	if (lineStart < lineEnd && lineEnd - pieceStart <= chunk.length && mBufferModel.lineStart(lineStart) == lineStart) {
+		const char *data = chunk.data + (lineStart - pieceStart);
+		std::size_t length = lineEnd - lineStart;
+		if (data[length - 1] == '\n') --length;
+		if (length > 0 && data[length - 1] == '\r') --length;
+		line = TStringView(data, length);
 	} else {
 		lineText = mBufferModel.lineText(lineStart);
 		line = TStringView(lineText.data(), lineText.size());
@@ -211,8 +218,19 @@ std::size_t MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer
 	LineMarkerCursor inactiveWatch(mDebuggerWatchpointInactiveRanges, lineStart);
 	LineMarkerCursor errorWatch(mDebuggerWatchpointErrorRanges, lineStart);
 	LineMarkerCursor changedVariable(mDebuggerVariableChangedRanges, lineStart);
+	const bool syntaxOnly = !overlayActive && (selection.empty() || selection.end <= lineStart || selection.start >= lineEnd) &&
+	                        !instructionLine && !diffTextActive && !debuggerBreakpointLine && !debuggerBreakpointInactiveLine && !debuggerBreakpointUnboundLine &&
+	                        !dirty.intersectsLine(lineEnd) && !found.intersectsLine(lineEnd) && !activeWatch.intersectsLine(lineEnd) &&
+	                        !inactiveWatch.intersectsLine(lineEnd) && !errorWatch.intersectsLine(lineEnd) && !changedVariable.intersectsLine(lineEnd);
 	std::size_t runIndex = 0;
-	if (hScroll > 0) bytePos = scanLinePrefix(line, line.size(), hScroll, visual);
+	if (hScroll > 0) {
+		bytePos = scanLinePrefix(line, line.size(), hScroll, visual);
+		const auto &runs = syntaxLine.tokenRuns;
+		const auto first = std::upper_bound(runs.begin(), runs.end(), bytePos, [](std::size_t pos, const MRSyntaxTokenRun &run) {
+			return pos < static_cast<std::size_t>(run.column) + run.length;
+		});
+		runIndex = static_cast<std::size_t>(first - runs.begin());
+	}
 	while (bytePos < line.size() && x < width) {
 		std::size_t next = bytePos;
 		std::size_t charWidth = 0;
@@ -230,18 +248,35 @@ std::size_t MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer
 			TColorAttr color;
 			int visibleWidth = 0;
 
+			std::size_t colorEnd = line.size();
 			while (runIndex < syntaxLine.tokenRuns.size()) {
 				const MRSyntaxTokenRun &run = syntaxLine.tokenRuns[runIndex];
 				const std::size_t runStart = static_cast<std::size_t>(run.column);
 				const std::size_t runEnd = runStart + static_cast<std::size_t>(run.length);
-				if (bytePos < runStart) break;
+				if (bytePos < runStart) {
+					colorEnd = runStart;
+					break;
+				}
 				if (bytePos < runEnd) {
 					token = run.token;
+					colorEnd = runEnd;
 					break;
 				}
 				++runIndex;
 			}
 
+			// Plain ASCII cells share their color up to the next syntax boundary.
+			if (syntaxOnly && asciiCell) {
+				const TColorAttr attr = colors.tokenColor(token, basePair);
+				const std::size_t stop = std::min({line.size(), colorEnd, bytePos + static_cast<std::size_t>(width - x)});
+				do {
+					b.moveChar(static_cast<ushort>(drawX + x), line[bytePos], attr, 1);
+					++bytePos;
+					++x;
+					++visual;
+				} while (bytePos < stop && line[bytePos] >= ' ' && line[bytePos] <= '~');
+				continue;
+			}
 			if (overlayActive) {
 				if (overlayMode == 3) selected = overlayStart <= documentPos && documentPos < overlayEnd;
 				else if (overlayMode == 1)

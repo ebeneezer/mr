@@ -107,8 +107,8 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 	auto recentLineIndex = [&](std::size_t distance) noexcept -> std::size_t {
 		return distance <= currentLineIndex ? currentLineIndex - distance : currentLineIndex;
 	};
+	static constexpr std::size_t kFoldRecentLineLimit = 80;
 	auto rememberRecentLine = [&](const std::string &lineText) {
-		static constexpr std::size_t kFoldRecentLineLimit = 80;
 		if (recentLineTexts.size() == kFoldRecentLineLimit) recentLineTexts.pop_front();
 		recentLineTexts.push_back(lineText);
 	};
@@ -274,7 +274,11 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		const std::string_view previousPreviousTrimmed = trimView(previousPreviousLineText);
 		const std::size_t currentIndent = leadingIndentBytes(lineText);
 		const bool nonEmpty = !trimmed.empty();
-		std::string upperLine = upperAscii(std::string(trimmed));
+		// XML matches case-sensitive tag names. Only the outgoing packet
+		// needs the last two uppercase lines and the bounded history.
+		const std::size_t remaining = processedLineCount - localLineIndex;
+		const bool keepContext = language != MRSyntaxLanguage::Xml || remaining <= 2;
+		std::string upperLine = keepContext ? upperAscii(std::string(trimmed)) : std::string();
 		if (language == MRSyntaxLanguage::Latex && !openBlocks.empty() && openBlocks.back().languageBlockKind == kLatexEnvironmentBlock &&
 		    isLatexRawTextEnvironment(openBlocks.back().xmlTagName)) {
 			if (latexLineContainsEnvironmentEnd(lineText, openBlocks.back().xmlTagName)) {
@@ -319,15 +323,15 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		const bool latexEndEnvironment = language == MRSyntaxLanguage::Latex && parseLatexLeadingEndEnvironment(trimmed, latexEndEnvironmentName);
 		const bool pythonDedent = language == MRSyntaxLanguage::Python && isPythonDedentLead(upperLine);
 		const bool perlSiblingLead = language == MRSyntaxLanguage::Perl && isPerlSiblingLead(upperLine);
-		const bool perlSiblingAfterLeadingCloser = language == MRSyntaxLanguage::Perl && isPerlSiblingLead(upperAscii(std::string(skipLeadingClosersAndSpace(trimmed))));
+		const bool perlSiblingAfterLeadingCloser = language == MRSyntaxLanguage::Perl && isPerlSiblingLead(skipLeadingClosersAndSpace(upperLine));
 		const bool perlPodStart = language == MRSyntaxLanguage::Perl && isPerlPodStart(upperLine);
 		const bool perlPodEnd = language == MRSyntaxLanguage::Perl && isPerlPodEnd(upperLine);
 		const bool javascriptSiblingAfterLeadingCloser =
-		    language == MRSyntaxLanguage::JavaScript && isJavaScriptSiblingLead(upperAscii(std::string(skipLeadingClosersAndSpace(trimmed))));
-			const bool cLikeSiblingAfterLeadingCloser =
-			    (language == MRSyntaxLanguage::C || language == MRSyntaxLanguage::Cpp || language == MRSyntaxLanguage::Swift || language == MRSyntaxLanguage::Rust ||
-			     language == MRSyntaxLanguage::Go || language == MRSyntaxLanguage::Kotlin || language == MRSyntaxLanguage::CSharp) &&
-			    isCLikeSiblingLead(upperAscii(std::string(skipLeadingClosersAndSpace(trimmed))));
+		    language == MRSyntaxLanguage::JavaScript && isJavaScriptSiblingLead(skipLeadingClosersAndSpace(upperLine));
+		const bool cLikeSiblingAfterLeadingCloser =
+		    (language == MRSyntaxLanguage::C || language == MRSyntaxLanguage::Cpp || language == MRSyntaxLanguage::Swift || language == MRSyntaxLanguage::Rust ||
+		     language == MRSyntaxLanguage::Go || language == MRSyntaxLanguage::Kotlin || language == MRSyntaxLanguage::CSharp) &&
+		    isCLikeSiblingLead(skipLeadingClosersAndSpace(upperLine));
 		const bool mrmacMacroStart = language == MRSyntaxLanguage::MRMAC && isMRMACMacroStart(upperLine);
 		const bool mrmacMacroEnd = language == MRSyntaxLanguage::MRMAC && isMRMACMacroEnd(upperLine);
 		const bool mrmacIfLead = language == MRSyntaxLanguage::MRMAC && isMRMACIfLead(upperLine);
@@ -429,7 +433,7 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 				openBlocks.pop_back();
 			}
 		}
-		const MRFoldSelectionLine selection = classifyFoldSelectionLine(language, trimmed, recentLineTexts, openBlocks, lineIndex);
+		const MRFoldSelectionLine selection = classifyFoldSelectionLine(language, trimmed, upperLine, recentLineTexts, openBlocks, lineIndex);
 		std::size_t armStartLine = selection.startLine;
 		if (selection.opensArm && !openBlocks.empty() && openBlocks.back().languageBlockKind == kSelectionArm) {
 			const MRFoldOpenBlock &arm = openBlocks.back();
@@ -865,11 +869,14 @@ MRFoldScanOutput computeFoldSpansForLineTexts(const std::vector<std::string> &li
 		if (!selection.opensArm && !selection.opensSelection && blocksBeforeOpen == openBlocks.size() && !openBlocks.empty() &&
 		    openBlocks.back().languageBlockKind == kSelectionArm && !trimmed.empty() && trimmed.back() == '{')
 			openBlock(MRFoldSourceKind::Delimiter, currentIndent, '}');
-		previousPreviousLineText.swap(previousLineText);
-		previousPreviousUpperLine.swap(previousUpperLine);
-		previousLineText.assign(structuralLine.begin(), structuralLine.end());
-		previousUpperLine = std::move(upperLine);
-		rememberRecentLine(previousLineText);
+		if (keepContext) {
+			previousPreviousLineText.swap(previousLineText);
+			previousPreviousUpperLine.swap(previousUpperLine);
+			previousLineText.assign(structuralLine.begin(), structuralLine.end());
+			previousUpperLine = std::move(upperLine);
+		}
+		if (language != MRSyntaxLanguage::Xml || remaining <= kFoldRecentLineLimit)
+			rememberRecentLine(language == MRSyntaxLanguage::Xml ? lineText : previousLineText);
 	}
 
 	output.stateOut.syntaxState = syntaxState;

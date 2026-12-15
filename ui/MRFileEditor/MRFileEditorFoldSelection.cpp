@@ -3,13 +3,11 @@
 
 namespace mr::editor::fold {
 
-MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::string_view line, const std::deque<std::string> &recentLines,
+MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::string_view line, std::string_view upper, const std::deque<std::string> &recentLines,
     const std::vector<MRFoldOpenBlockState> &openBlocks, std::size_t lineIndex) {
 	MRFoldSelectionLine result;
 	result.startLine = lineIndex;
-	line = trimView(line);
 	if (line.empty()) return result;
-	const std::string upper = upperAscii(std::string(line));
 	std::string_view selector;
 	bool arrowArms = false;
 	bool colonArms = false;
@@ -86,8 +84,9 @@ MRFoldSelectionLine classifyFoldSelectionLine(MRSyntaxLanguage language, std::st
 		}
 		if (braces == 1) {
 			for (std::size_t distance = 0; distance <= recentLines.size(); ++distance) {
-				const std::string candidate = distance == 0 ? upper : upperAscii(std::string(trimView(recentLines[recentLines.size() - distance])));
-				const std::string_view header = distance == 0 ? trimView(std::string_view(candidate).substr(0, candidate.size() - 1)) : trimView(candidate);
+				std::string previous;
+				if (distance != 0) previous = upperAscii(std::string(trimView(recentLines[recentLines.size() - distance])));
+				const std::string_view header = distance == 0 ? trimView(upper.substr(0, upper.size() - 1)) : trimView(previous);
 				if (header.find_first_of("{}") != std::string_view::npos) break;
 				if (containsUpperToken(header, selector) || (language == MRSyntaxLanguage::Go && containsUpperToken(header, "SELECT"))) {
 					result.opensSelection = true;

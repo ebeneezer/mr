@@ -58,6 +58,7 @@ int main() {
 		{"Go type header", MRSyntaxLanguage::Go, "type LongStructNameForFoldSelection struct {\n    value int\n}", {{0, 2, 0, kind}}},
 		{"Kotlin type header", MRSyntaxLanguage::Kotlin, "class LongClassNameForFoldSelection {\n    val value = 1\n}", {{0, 2, 0, kind}}},
 		{"Rust type header", MRSyntaxLanguage::Rust, "pub struct LongStructNameForFoldSelection {\n    value: u32,\n}", {{0, 2, 0, kind}}},
+		{"XML exact closing name", MRSyntaxLanguage::Xml, "<Item>\n</Items>\r\n</item>\n</Item  >", {{0, 3, 0, kind}}},
 		{"incomplete selector", MRSyntaxLanguage::C, "switch(x) {\ncase 1:\n f();", {}},
 
 	};
@@ -88,6 +89,17 @@ int main() {
 				++failures;
 				break;
 			}
+		}
+	}
+	for (const char *prefix : {"R", "u8R", "uR", "UR", "LR"}) {
+		const std::string start = std::string(prefix) + "\"tag({";
+		const MRSyntaxLineResult open = tmrHighlightTextLine(MRSyntaxLanguage::Cpp, start);
+		const MRSyntaxLineResult closed = tmrHighlightTextLine(MRSyntaxLanguage::Cpp, "})tag\";", open.stateOut);
+		if (open.stateOut.mode != MRSyntaxMode::RawString || open.tokenRuns.size() != 1 || open.tokenRuns.front().column != 0 ||
+		    open.tokenRuns.front().length != start.size() || open.tokenRuns.front().token != MRSyntaxToken::String ||
+		    closed.stateOut.mode != MRSyntaxMode::Normal) {
+			std::cerr << "C++ raw string continuation failed for " << prefix << '\n';
+			++failures;
 		}
 	}
 	const MRSyntaxLanguage continuationLanguages[] = {MRSyntaxLanguage::Bash, MRSyntaxLanguage::Fish, MRSyntaxLanguage::Perl,

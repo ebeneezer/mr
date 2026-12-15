@@ -34,12 +34,14 @@ class SyntaxWords {
 	const char *words[N]{};
 	std::uint8_t heads[slotCount]{};
 	std::uint8_t next[N]{};
+	std::uint8_t lengths[N]{};
 
   public:
 	constexpr SyntaxWords(const char *const (&items)[N]) noexcept {
 		for (std::size_t i = 0; i < N; ++i) {
 			words[i] = items[i];
 			const std::string_view word(items[i]);
+			lengths[i] = static_cast<std::uint8_t>(word.size());
 			const unsigned int slot = bucket(word.front(), word.size());
 			next[i] = heads[slot];
 			heads[slot] = static_cast<std::uint8_t>(i + 1);
@@ -51,15 +53,16 @@ class SyntaxWords {
 		const unsigned char first = static_cast<unsigned char>(word.front());
 		const int initial = ignoreCase ? std::toupper(first) : first;
 		for (unsigned int i = heads[bucket(initial, word.size())]; i != 0; i = next[i - 1]) {
+			if (word.size() != lengths[i - 1]) continue;
 			const char *item = words[i - 1];
 			if (item[0] != initial) continue;
 			if (!ignoreCase) {
-				if (word == item) return true;
+				if (std::memcmp(word.data(), item, word.size()) == 0) return true;
 				continue;
 			}
 			std::size_t j = 1;
-			while (j < word.size() && item[j] != 0 && std::toupper(static_cast<unsigned char>(word[j])) == item[j]) ++j;
-			if (j == word.size() && item[j] == 0) return true;
+			while (j < word.size() && std::toupper(static_cast<unsigned char>(word[j])) == item[j]) ++j;
+			if (j == word.size()) return true;
 		}
 		return false;
 	}
@@ -256,7 +259,7 @@ void paint(MRSyntaxTokenMap &tokens, std::size_t start, std::size_t end, MRSynta
 // Optimization: skipWhitespace replaces find_first_not_of(" \t").
 // Iterating manually avoids the overhead of std::string::find_first_not_of
 // which performs poorly in hot paths like syntax highlighting.
-static std::size_t skipWhitespace(const std::string &text, std::size_t pos = 0) {
+static std::size_t skipWhitespace(std::string_view text, std::size_t pos = 0) {
 	while (pos < text.size() && (text[pos] == ' ' || text[pos] == '\t'))
 		++pos;
 	return pos == text.size() ? std::string::npos : pos;
@@ -264,12 +267,12 @@ static std::size_t skipWhitespace(const std::string &text, std::size_t pos = 0) 
 
 static bool isIdentifierStart(char ch) {
 	unsigned char value = static_cast<unsigned char>(ch);
-	return std::isalpha(value) || ch == '_';
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch == '_' || (value >= 128 && std::isalpha(value));
 }
 
 static bool isIdentifierChar(char ch) {
 	unsigned char value = static_cast<unsigned char>(ch);
-	return std::isalnum(value) || ch == '_';
+	return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || (value >= 128 && std::isalnum(value));
 }
 
 static bool isHexDigitChar(char ch) {
@@ -281,23 +284,19 @@ static bool isDecimalDigitChar(char ch) {
 }
 
 static bool isRawStringDelimiterChar(char ch) {
-	unsigned char value = static_cast<unsigned char>(ch);
-	return std::isalnum(value) || ch == '_';
+	return isIdentifierChar(ch);
 }
 
 static bool isYamlIdentifierChar(char ch) {
-	unsigned char value = static_cast<unsigned char>(ch);
-	return std::isalnum(value) || ch == '_' || ch == '-';
+	return isIdentifierChar(ch) || ch == '-';
 }
 
 static bool isXmlNameStartChar(char ch) {
-	unsigned char value = static_cast<unsigned char>(ch);
-	return std::isalpha(value) || ch == '_' || ch == ':';
+	return isIdentifierStart(ch) || ch == ':';
 }
 
 static bool isXmlNameChar(char ch) {
-	unsigned char value = static_cast<unsigned char>(ch);
-	return std::isalnum(value) || ch == '_' || ch == ':' || ch == '-' || ch == '.';
+	return isIdentifierChar(ch) || ch == ':' || ch == '-' || ch == '.';
 }
 
 static bool isLatexCommandChar(char ch) {
@@ -732,16 +731,13 @@ static std::string unpackRawStringDelimiter(std::uint32_t payload, std::uint16_t
 }
 
 static bool findRawStringStart(std::string_view line, std::size_t pos, std::size_t &prefixEnd, std::string_view &delimiter) {
-	std::size_t start = pos;
-	std::size_t quotePos = start;
-
-	if (line.compare(pos, 3, "u8R") == 0) quotePos = pos + 3;
-	else if (line.compare(pos, 2, "uR") == 0 || line.compare(pos, 2, "UR") == 0 || line.compare(pos, 2, "LR") == 0) quotePos = pos + 2;
-	else if (line.compare(pos, 1, "R") == 0)
-		quotePos = pos + 1;
-	else
-		return false;
-
+	std::size_t quotePos = pos + 1;
+	if (line[pos] != 'R') {
+		if (line[pos] != 'u' && line[pos] != 'U' && line[pos] != 'L') return false;
+		if (line[pos] == 'u' && quotePos < line.size() && line[quotePos] == '8') ++quotePos;
+		if (quotePos == line.size() || line[quotePos] != 'R') return false;
+		++quotePos;
+	}
 	if (quotePos >= line.size() || line[quotePos] != '"') return false;
 	std::size_t delimiterStart = quotePos + 1;
 	std::size_t openParen = delimiterStart;
@@ -1503,6 +1499,8 @@ static std::size_t findXmlProcessingEnd(std::string_view line, std::size_t start
 static void appendXmlTagRuns(std::vector<MRSyntaxTokenRun> &runs, std::string_view line, std::size_t start, std::size_t end) {
 	if (start >= end || start >= line.size() || line[start] != '<') return;
 
+	// A complete named tag contributes at least delimiter, name, delimiter.
+	if (runs.empty() && end - start >= 3 && line[end - 1] == '>' && isXmlNameStartChar(line[start + 1])) runs.reserve(4);
 	std::size_t i = start;
 	appendRun(runs, i, i + 1, MRSyntaxToken::Delimiter);
 	++i;
@@ -1548,7 +1546,7 @@ static void appendXmlTagRuns(std::vector<MRSyntaxTokenRun> &runs, std::string_vi
 	}
 }
 
-void tokenizeMake(MRSyntaxTokenMap &tokens, const std::string &line) {
+void tokenizeMake(MRSyntaxTokenMap &tokens, std::string_view line) {
 	std::size_t trimmed = skipWhitespace(line);
 	if (trimmed != std::string::npos && line[trimmed] == '#') {
 		paint(tokens, trimmed, line.size(), MRSyntaxToken::Comment);
@@ -1583,7 +1581,7 @@ void tokenizeMake(MRSyntaxTokenMap &tokens, const std::string &line) {
 }
 
 
-void tokenizeMarkdown(MRSyntaxTokenMap &tokens, const std::string &line) {
+void tokenizeMarkdown(MRSyntaxTokenMap &tokens, std::string_view line) {
 	std::size_t trimmed = skipWhitespace(line);
 	if (trimmed == std::string::npos) return;
 	if (line.compare(trimmed, 4, "<!--") == 0) {
@@ -1762,7 +1760,7 @@ markdown_continue:
 	}
 }
 
-void tokenizeZsh(MRSyntaxTokenMap &tokens, const std::string &line) {
+void tokenizeZsh(MRSyntaxTokenMap &tokens, std::string_view line) {
 	std::size_t trimmed = skipWhitespace(line);
 	if (trimmed != std::string::npos && line.compare(trimmed, 2, "#!") == 0) {
 		paint(tokens, trimmed, line.size(), MRSyntaxToken::Directive);
@@ -1910,7 +1908,7 @@ void tokenizeZsh(MRSyntaxTokenMap &tokens, const std::string &line) {
 	}
 }
 
-void tokenizeBash(MRSyntaxTokenMap &tokens, const std::string &line) {
+void tokenizeBash(MRSyntaxTokenMap &tokens, std::string_view line) {
 	std::size_t trimmed = skipWhitespace(line);
 	if (trimmed != std::string::npos && line.compare(trimmed, 2, "#!") == 0) {
 		paint(tokens, trimmed, line.size(), MRSyntaxToken::Directive);
@@ -2058,7 +2056,7 @@ void tokenizeBash(MRSyntaxTokenMap &tokens, const std::string &line) {
 	}
 }
 
-void tokenizeFish(MRSyntaxTokenMap &tokens, const std::string &line) {
+void tokenizeFish(MRSyntaxTokenMap &tokens, std::string_view line) {
 	std::size_t trimmed = skipWhitespace(line);
 	if (trimmed != std::string::npos && line.compare(trimmed, 2, "#!") == 0) {
 		paint(tokens, trimmed, line.size(), MRSyntaxToken::Directive);
@@ -2186,7 +2184,7 @@ void tokenizeFish(MRSyntaxTokenMap &tokens, const std::string &line) {
 	}
 }
 
-void tokenizePerl(MRSyntaxTokenMap &tokens, const std::string &line) {
+void tokenizePerl(MRSyntaxTokenMap &tokens, std::string_view line) {
 	std::size_t trimmed = skipWhitespace(line);
 	if (trimmed != std::string::npos && line.compare(trimmed, 2, "#!") == 0) {
 		paint(tokens, trimmed, line.size(), MRSyntaxToken::Directive);
@@ -2292,7 +2290,7 @@ MRSyntaxLineResult MRMakeSyntaxHighlighter::highlightLine(std::string_view line,
 	MRSyntaxLineResult result;
 	result.stateOut = previousState;
 	MRSyntaxTokenMap tokens(line.size(), MRSyntaxToken::Text);
-	tokenizeMake(tokens, std::string(line));
+	tokenizeMake(tokens, line);
 	result.tokenRuns = tmrBuildTokenRunsFromTokenMap(tokens);
 	return result;
 }
@@ -2322,7 +2320,7 @@ MRSyntaxLineResult MRMarkdownSyntaxHighlighter::highlightLine(std::string_view l
 		return result;
 	}
 
-	tokenizeMarkdown(tokens, std::string(line));
+	tokenizeMarkdown(tokens, line);
 
 	if (previousState.mode == MRSyntaxMode::BlockComment) {
 		const std::size_t commentEnd = line.find("-->");
@@ -2471,12 +2469,12 @@ MRSyntaxLineResult MRZshSyntaxHighlighter::highlightLine(std::string_view line, 
 		scanStart = end;
 		if (end < line.size()) {
 			MRSyntaxTokenMap suffixTokens(line.size() - end, MRSyntaxToken::Text);
-			tokenizeZsh(suffixTokens, std::string(line.substr(end)));
+			tokenizeZsh(suffixTokens, line.substr(end));
 			for (std::size_t i = 0; i < suffixTokens.size(); ++i)
 				tokens[end + i] = suffixTokens[i];
 		}
 	} else
-		tokenizeZsh(tokens, std::string(line));
+		tokenizeZsh(tokens, line);
 
 	for (std::size_t i = scanStart; i < line.size();) {
 		if (isZshCommentStart(line, i)) break;
@@ -2548,12 +2546,12 @@ MRSyntaxLineResult MRBashSyntaxHighlighter::highlightLine(std::string_view line,
 		quoteScanStart = end;
 		if (end < line.size()) {
 			MRSyntaxTokenMap suffixTokens(line.size() - end, MRSyntaxToken::Text);
-			tokenizeBash(suffixTokens, std::string(line.substr(end)));
+			tokenizeBash(suffixTokens, line.substr(end));
 			for (std::size_t i = 0; i < suffixTokens.size(); ++i)
 				tokens[end + i] = suffixTokens[i];
 		}
 	} else
-		tokenizeBash(tokens, std::string(line));
+		tokenizeBash(tokens, line);
 
 	for (std::size_t i = quoteScanStart; i < line.size();) {
 		if (isZshCommentStart(line, i)) break;
@@ -2614,12 +2612,12 @@ MRSyntaxLineResult MRFishSyntaxHighlighter::highlightLine(std::string_view line,
 		quoteScanStart = end;
 		if (end < line.size()) {
 			MRSyntaxTokenMap suffixTokens(line.size() - end, MRSyntaxToken::Text);
-			tokenizeFish(suffixTokens, std::string(line.substr(end)));
+			tokenizeFish(suffixTokens, line.substr(end));
 			for (std::size_t i = 0; i < suffixTokens.size(); ++i)
 				tokens[end + i] = suffixTokens[i];
 		}
 	} else
-		tokenizeFish(tokens, std::string(line));
+		tokenizeFish(tokens, line);
 
 	for (std::size_t i = quoteScanStart; i < line.size();) {
 		if (isFishCommentStart(line, i)) break;
@@ -2739,12 +2737,12 @@ MRSyntaxLineResult MRPerlSyntaxHighlighter::highlightLine(std::string_view line,
 		quoteScanStart = end;
 		if (end < line.size()) {
 			MRSyntaxTokenMap suffixTokens(line.size() - end, MRSyntaxToken::Text);
-			tokenizePerl(suffixTokens, std::string(line.substr(end)));
+			tokenizePerl(suffixTokens, line.substr(end));
 			for (std::size_t i = 0; i < suffixTokens.size(); ++i)
 				tokens[end + i] = suffixTokens[i];
 		}
 	} else
-		tokenizePerl(tokens, std::string(line));
+		tokenizePerl(tokens, line);
 
 	if (isPerlPodDirectiveStart(line, trimmed)) {
 		paint(tokens, trimmed, line.size(), MRSyntaxToken::Directive);
@@ -2976,7 +2974,7 @@ MRSyntaxLineResult MRCppSyntaxHighlighter::highlightLine(std::string_view line, 
 		i = end;
 	}
 
-	trimmed = skipWhitespace(std::string(line), 0);
+	trimmed = skipWhitespace(line);
 	if (i == 0 && trimmed != std::string::npos && trimmed < line.size() && line[trimmed] == '#') {
 		std::size_t directiveStart = trimmed;
 		std::size_t directiveWordStart = directiveStart + 1;
@@ -2991,6 +2989,10 @@ MRSyntaxLineResult MRCppSyntaxHighlighter::highlightLine(std::string_view line, 
 	}
 
 	while (i < line.size()) {
+		if (line[i] == ' ' || line[i] == '\t') {
+			i = skipWhitespaceView(line, i + 1);
+			continue;
+		}
 		if (expectingIncludeTarget) {
 			std::size_t targetStart = skipWhitespaceView(line, i);
 			if (targetStart >= line.size()) break;
@@ -3815,6 +3817,10 @@ MRSyntaxLineResult MRJsonSyntaxHighlighter::highlightLine(std::string_view line,
 	result.stateOut = previousState;
 
 	for (std::size_t i = 0; i < line.size();) {
+		if (line[i] == ' ' || line[i] == '\t') {
+			i = skipWhitespaceView(line, i + 1);
+			continue;
+		}
 		if (line[i] == '/' && i + 1 < line.size() && line[i + 1] == '/') {
 			appendRun(result.tokenRuns, i, line.size(), MRSyntaxToken::Comment);
 			break;
@@ -3836,7 +3842,7 @@ MRSyntaxLineResult MRJsonSyntaxHighlighter::highlightLine(std::string_view line,
 			std::size_t next = skipWhitespaceView(line, end);
 
 			appendRun(result.tokenRuns, start, end, next < line.size() && line[next] == ':' ? MRSyntaxToken::Key : MRSyntaxToken::String);
-			i = end;
+			i = next;
 			continue;
 		}
 
@@ -4015,6 +4021,10 @@ MRSyntaxLineResult MRXmlSyntaxHighlighter::highlightLine(std::string_view line, 
 	}
 
 	while (i < line.size()) {
+		if (line[i] != '<') {
+			i = line.find('<', i + 1);
+			if (i == std::string_view::npos) break;
+		}
 		if (i + 4 <= line.size() && line.substr(i, 4) == "<!--") {
 			const std::size_t end = findXmlCommentEnd(line, i + 4);
 			if (end == std::string_view::npos) {
@@ -4063,29 +4073,25 @@ MRSyntaxLineResult MRXmlSyntaxHighlighter::highlightLine(std::string_view line, 
 			i = end;
 			continue;
 		}
-		if (line[i] == '<') {
-			const std::size_t end = findXmlMarkupEnd(line, i + 1);
-			const std::size_t tokenEnd = end == std::string_view::npos ? line.size() : end;
-			appendXmlTagRuns(result.tokenRuns, line, i, tokenEnd);
-			if (end == std::string_view::npos) {
-				char pendingQuote = '\0';
-				for (std::size_t j = i + 1; j < line.size(); ++j) {
-					if (pendingQuote != '\0') {
-						if (line[j] == pendingQuote) pendingQuote = '\0';
-						continue;
-					}
-					if (line[j] == '"' || line[j] == '\'') pendingQuote = line[j];
-				}
+		const std::size_t end = findXmlMarkupEnd(line, i + 1);
+		const std::size_t tokenEnd = end == std::string_view::npos ? line.size() : end;
+		appendXmlTagRuns(result.tokenRuns, line, i, tokenEnd);
+		if (end == std::string_view::npos) {
+			char pendingQuote = '\0';
+			for (std::size_t j = i + 1; j < line.size(); ++j) {
 				if (pendingQuote != '\0') {
-					result.stateOut.mode = MRSyntaxMode::QuotedString;
-					result.stateOut.payload = static_cast<std::uint32_t>(pendingQuote);
+					if (line[j] == pendingQuote) pendingQuote = '\0';
+					continue;
 				}
-				return result;
+				if (line[j] == '"' || line[j] == '\'') pendingQuote = line[j];
 			}
-			i = end;
-			continue;
+			if (pendingQuote != '\0') {
+				result.stateOut.mode = MRSyntaxMode::QuotedString;
+				result.stateOut.payload = static_cast<std::uint32_t>(pendingQuote);
+			}
+			return result;
 		}
-		++i;
+		i = end;
 	}
 
 	return result;

@@ -203,9 +203,10 @@ bool xmlLineContainsMatchingCloseTag(std::string_view text, std::size_t pos, std
 		const std::size_t closeStart = text.find("</", pos);
 		if (closeStart == std::string_view::npos) return false;
 		const std::size_t nameStart = closeStart + 2;
-		std::size_t nameEnd = skipXmlName(text, nameStart);
-
-		if (nameEnd > nameStart && text.substr(nameStart, nameEnd - nameStart) == tagName) {
+		// The opening tag already supplied a valid name. The delimiter
+		// check below still rejects a longer name sharing this prefix.
+		if (!tagName.empty() && text.substr(nameStart, tagName.size()) == tagName) {
+			std::size_t nameEnd = nameStart + tagName.size();
 			while (nameEnd < text.size() && std::isspace(static_cast<unsigned char>(text[nameEnd])) != 0)
 				++nameEnd;
 			if (nameEnd < text.size() && text[nameEnd] == '>') return true;

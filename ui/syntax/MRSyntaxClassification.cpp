@@ -7,10 +7,18 @@
 #include <string_view>
 
 namespace {
-std::string lowerCopy(const std::string &value) {
-	std::string result = value;
-	for (char &i : result)
-		i = static_cast<char>(std::tolower(static_cast<unsigned char>(i)));
+std::string lowerCopy(std::string_view value) {
+	std::string result(value);
+	if (value.size() > 256) {
+		std::array<char, 256> lower;
+		for (std::size_t i = 0; i < lower.size(); ++i)
+			lower[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(i)));
+		for (char &ch : result)
+			ch = lower[static_cast<unsigned char>(ch)];
+	} else {
+		for (char &ch : result)
+			ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+	}
 	return result;
 }
 
@@ -84,13 +92,6 @@ std::string_view classificationSample(std::string_view text) noexcept {
 	return text.size() <= kMaxSampleBytes ? text : text.substr(0, kMaxSampleBytes);
 }
 
-std::string lowerCopyView(std::string_view value) {
-	std::string result(value);
-	for (char &ch : result)
-		ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
-	return result;
-}
-
 std::string_view trimWhitespaceView(std::string_view text) noexcept {
 	while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r')) text.remove_prefix(1);
 	while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r')) text.remove_suffix(1);
@@ -113,16 +114,44 @@ std::string_view nextLineView(std::string_view text, std::size_t &pos) noexcept 
 	return line;
 }
 
-int countLinePrefixMatches(std::string_view text, std::string_view prefix, int maxCount = INT_MAX) noexcept {
-	int count = 0;
-	std::size_t pos = 0;
+// The classification sample is at most 64 KiB. Inclusive byte offsets
+// fit in 16 bits even when one line occupies the entire sample.
+class ClassificationLines {
+	struct Line {
+		std::uint16_t first;
+		std::uint16_t last;
+		std::uint16_t previous;
+	};
 
-	while (pos < text.size() && count < maxCount) {
-		const std::string_view line = trimWhitespaceView(nextLineView(text, pos));
-		if (startsWithText(line, prefix)) ++count;
+	std::string_view sample;
+	std::array<std::uint16_t, 256> heads {};
+	std::vector<Line> lines;
+
+  public:
+	explicit ClassificationLines(std::string_view text) : sample(classificationSample(text)) {
+		std::size_t pos = 0;
+		while (pos < sample.size()) {
+			const std::string_view line = trimWhitespaceView(nextLineView(sample, pos));
+			if (line.empty()) continue;
+			const std::size_t start = line.data() - sample.data();
+			auto &head = heads[static_cast<unsigned char>(line.front())];
+			lines.push_back({static_cast<std::uint16_t>(start), static_cast<std::uint16_t>(start + line.size() - 1), head});
+			head = static_cast<std::uint16_t>(lines.size());
+		}
 	}
-	return count;
-}
+
+	int count(std::string_view prefix, int limit) const noexcept {
+		int matches = 0;
+		std::uint16_t index = heads[static_cast<unsigned char>(prefix.front())];
+		while (index != 0) {
+			const Line &line = lines[index - 1];
+			index = line.previous;
+			if (!startsWithText(sample.substr(line.first, line.last - line.first + 1), prefix)) continue;
+			if (++matches == limit) break;
+		}
+		return matches;
+	}
+};
 
 bool isCLikeFunctionHeaderLine(std::string_view line) noexcept {
 	static constexpr std::string_view kPrefixes[] = {
@@ -488,7 +517,6 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	std::array<int, kSyntaxLanguageCount> scores {};
 	std::array<int, kSyntaxLanguageCount> strongSignals {};
 	const std::string fileName = fileNamePart(!path.empty() ? path : title);
-	const std::string lowerName = lowerCopy(fileName);
 	const std::string ext = extensionPart(fileName);
 	const bool forceCLanguageByExtension = ext == ".c";
 	const bool forceCppLanguageByExtension =
@@ -500,17 +528,6 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	const bool forcePascalLanguageByExtension = ext == ".pas" || ext == ".pp" || ext == ".lpr" || ext == ".dpr";
 	const bool forceBasicLanguageByExtension = ext == ".bas" || ext == ".bi" || ext == ".bm" || ext == ".qb" || ext == ".qbas" || ext == ".module" || ext == ".class";
 	const bool forceLatexLanguageByExtension = ext == ".tex" || ext == ".ltx" || ext == ".sty" || ext == ".cls";
-	const std::string_view sample = classificationSample(text);
-	const std::string lowerSample = lowerCopyView(sample);
-	const std::string_view lower = lowerSample;
-	const std::string_view firstLine = firstLineView(sample);
-	const std::string lowerFirstLine = lowerCopyView(firstLine);
-	const std::string_view lowerShebang = lowerFirstLine;
-	const bool bashShebang = startsWithText(lowerShebang, "#!") && (containsText(lowerShebang, "bash") || containsText(lowerShebang, "/sh") ||
-	                                                              containsText(lowerShebang, "env sh") || containsText(lowerShebang, "env -s sh") ||
-	                                                              containsText(lowerShebang, "dash") || containsText(lowerShebang, "ksh"));
-	const MRSyntaxLanguage detectedByPath = tmrDetectSyntaxLanguage(path, title);
-
 	if (forceCLanguageByExtension) return MRSyntaxClassification(MRSyntaxLanguage::C, 100);
 	if (forceCppLanguageByExtension) return MRSyntaxClassification(MRSyntaxLanguage::Cpp, 100);
 	if (forceYamlLanguageByExtension) return MRSyntaxClassification(MRSyntaxLanguage::Yaml, 100);
@@ -521,77 +538,89 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	if (forceBasicLanguageByExtension) return MRSyntaxClassification(MRSyntaxLanguage::Basic, 100);
 	if (forceLatexLanguageByExtension) return MRSyntaxClassification(MRSyntaxLanguage::Latex, 100);
 
-	if (bashShebang) return MRSyntaxClassification(MRSyntaxLanguage::Bash, 100);
+	const std::string_view sample = classificationSample(text);
+	if (startsWithText(sample, "#!")) {
+		const std::string shebang = lowerCopy(firstLineView(sample));
+		if (containsText(shebang, "bash") || containsText(shebang, "/sh") || containsText(shebang, "env sh") ||
+		    containsText(shebang, "env -s sh") || containsText(shebang, "dash") || containsText(shebang, "ksh"))
+			return MRSyntaxClassification(MRSyntaxLanguage::Bash, 100);
+	}
 
+	const MRSyntaxLanguage detectedByPath = tmrDetectSyntaxLanguage(path, title);
 	const MRSyntaxXmlNucleusEvidence xmlNucleus = tmrAnalyzeSyntaxXmlNucleus(sample);
 	const bool contentMaySelectXml = detectedByPath == MRSyntaxLanguage::PlainText || detectedByPath == MRSyntaxLanguage::Xml;
 	if (contentMaySelectXml && xmlNucleus.decisive) return MRSyntaxClassification(MRSyntaxLanguage::Xml, 100);
 
+	const std::string lowerName = lowerCopy(fileName);
+	const std::string lowerSample = lowerCopy(sample);
+	const std::string_view lower = lowerSample;
+	const std::string_view lowerShebang = firstLineView(lower);
+	const ClassificationLines lines(lower);
 	const ShellPerlClassificationSignals shellPerlSignals = scanShellPerlClassificationSignals(lower);
-	const int includeLines = countLinePrefixMatches(lower, "#include", 8);
+	const int includeLines = lines.count("#include", 8);
 	const int cStdHeaderIncludes = countMatches(lower, "<assert.h>", 4) + countMatches(lower, "<ctype.h>", 4) + countMatches(lower, "<errno.h>", 4) + countMatches(lower, "<float.h>", 4) +
 	                               countMatches(lower, "<limits.h>", 4) + countMatches(lower, "<math.h>", 4) + countMatches(lower, "<setjmp.h>", 4) + countMatches(lower, "<signal.h>", 4) +
 	                               countMatches(lower, "<stdarg.h>", 4) + countMatches(lower, "<stdbool.h>", 4) + countMatches(lower, "<stddef.h>", 4) + countMatches(lower, "<stdint.h>", 4) +
 	                               countMatches(lower, "<stdio.h>", 4) + countMatches(lower, "<stdlib.h>", 4) + countMatches(lower, "<string.h>", 4) + countMatches(lower, "<time.h>", 4);
-	const int defineLines = countLinePrefixMatches(lower, "#define", 8);
-	const int typedefLines = countLinePrefixMatches(lower, "typedef ", 8);
-	const int namespaceLines = countLinePrefixMatches(lower, "namespace ", 8);
-	const int templateLines = countLinePrefixMatches(lower, "template<", 8);
-	const int cppClassLines = countLinePrefixMatches(lower, "class ", 8);
+	const int defineLines = lines.count("#define", 8);
+	const int typedefLines = lines.count("typedef ", 8);
+	const int namespaceLines = lines.count("namespace ", 8);
+	const int templateLines = lines.count("template<", 8);
+	const int cppClassLines = lines.count("class ", 8);
 	const int mainFunctionMentions = countMatches(lower, "main(", 4);
 	const int cFunctionHeaderLines = countCLikeFunctionHeaderLines(sample, 8);
-	const int importLines = countLinePrefixMatches(lower, "import ", 8);
-	const int exportLines = countLinePrefixMatches(lower, "export ", 8);
-	const int functionLines = countLinePrefixMatches(lower, "function ", 8);
-	const int constLines = countLinePrefixMatches(lower, "const ", 12);
-	const int letLines = countLinePrefixMatches(lower, "let ", 12);
-	const int pythonDefLines = countLinePrefixMatches(lower, "def ", 12);
-	const int pythonClassLines = countLinePrefixMatches(lower, "class ", 8);
+	const int importLines = lines.count("import ", 8);
+	const int exportLines = lines.count("export ", 8);
+	const int functionLines = lines.count("function ", 8);
+	const int constLines = lines.count("const ", 12);
+	const int letLines = lines.count("let ", 12);
+	const int pythonDefLines = lines.count("def ", 12);
+	const int pythonClassLines = lines.count("class ", 8);
 	const int pythonBlockHeaders = countPythonBlockHeaders(sample, 16);
 	const int jsonKeyLines = countJsonKeyLikeLines(sample, 32);
 	const int shellAssignmentLines = shellPerlSignals.shellAssignments;
-	const int fishFunctionLines = countLinePrefixMatches(lower, "function ", 12);
-	const int fishSetLines = countLinePrefixMatches(lower, "set ", 16) + countLinePrefixMatches(lower, "set -", 16);
-	const int fishSwitchLines = countLinePrefixMatches(lower, "switch ", 12) + countLinePrefixMatches(lower, "case ", 16);
+	const int fishFunctionLines = lines.count("function ", 12);
+	const int fishSetLines = lines.count("set ", 16) + lines.count("set -", 16);
+	const int fishSwitchLines = lines.count("switch ", 12) + lines.count("case ", 16);
 	const int fishBlockLines =
-	    countLinePrefixMatches(lower, "begin", 12) + countLinePrefixMatches(lower, "if ", 16) + countLinePrefixMatches(lower, "else if ", 16) + countLinePrefixMatches(lower, "else", 8) +
-	    countLinePrefixMatches(lower, "for ", 12) + countLinePrefixMatches(lower, "while ", 12) + countLinePrefixMatches(lower, "end", 24);
+	    lines.count("begin", 12) + lines.count("if ", 16) + lines.count("else if ", 16) + lines.count("else", 8) +
+	    lines.count("for ", 12) + lines.count("while ", 12) + lines.count("end", 24);
 	const int perlSigilDeclLines = shellPerlSignals.perlDeclarations;
-	const int rustFunctionLines = countLinePrefixMatches(lower, "fn ", 12) + countLinePrefixMatches(lower, "pub fn ", 12) + countLinePrefixMatches(lower, "async fn ", 8) +
-	                              countLinePrefixMatches(lower, "pub async fn ", 8);
-	const int rustConcreteBlockLines = countLinePrefixMatches(lower, "impl ", 12);
-	const int rustStructLines = countLinePrefixMatches(lower, "struct ", 8) + countLinePrefixMatches(lower, "pub struct ", 8) + countLinePrefixMatches(lower, "enum ", 8) +
-	                            countLinePrefixMatches(lower, "pub enum ", 8) + countLinePrefixMatches(lower, "trait ", 8) + countLinePrefixMatches(lower, "pub trait ", 8);
-	const int goFunctionLines = countLinePrefixMatches(lower, "func ", 12) + countLinePrefixMatches(lower, "func (", 12);
-	const int goTypeLines = countLinePrefixMatches(lower, "type ", 12) + countMatches(lower, " struct {", 12) + countMatches(lower, " interface {", 12);
-	const int goPackageLines = countLinePrefixMatches(lower, "package ", 4);
-	const int goImportLines = countLinePrefixMatches(lower, "import ", 12);
-	const int kotlinFunctionLines = countLinePrefixMatches(lower, "fun ", 12) + countLinePrefixMatches(lower, "suspend fun ", 8) + countMatches(lower, " fun ", 16);
-	const int kotlinTypeLines = countLinePrefixMatches(lower, "class ", 8) + countLinePrefixMatches(lower, "data class ", 8) + countLinePrefixMatches(lower, "sealed class ", 8) +
-	                            countLinePrefixMatches(lower, "enum class ", 8) + countLinePrefixMatches(lower, "interface ", 8) + countLinePrefixMatches(lower, "object ", 8);
-	const int kotlinValueLines = countLinePrefixMatches(lower, "val ", 12) + countLinePrefixMatches(lower, "var ", 12);
+	const int rustFunctionLines = lines.count("fn ", 12) + lines.count("pub fn ", 12) + lines.count("async fn ", 8) +
+	                              lines.count("pub async fn ", 8);
+	const int rustConcreteBlockLines = lines.count("impl ", 12);
+	const int rustStructLines = lines.count("struct ", 8) + lines.count("pub struct ", 8) + lines.count("enum ", 8) +
+	                            lines.count("pub enum ", 8) + lines.count("trait ", 8) + lines.count("pub trait ", 8);
+	const int goFunctionLines = lines.count("func ", 12) + lines.count("func (", 12);
+	const int goTypeLines = lines.count("type ", 12) + countMatches(lower, " struct {", 12) + countMatches(lower, " interface {", 12);
+	const int goPackageLines = lines.count("package ", 4);
+	const int goImportLines = lines.count("import ", 12);
+	const int kotlinFunctionLines = lines.count("fun ", 12) + lines.count("suspend fun ", 8) + countMatches(lower, " fun ", 16);
+	const int kotlinTypeLines = lines.count("class ", 8) + lines.count("data class ", 8) + lines.count("sealed class ", 8) +
+	                            lines.count("enum class ", 8) + lines.count("interface ", 8) + lines.count("object ", 8);
+	const int kotlinValueLines = lines.count("val ", 12) + lines.count("var ", 12);
 	const int csharpTypeLines = countMatches(lower, " class ", 12) + countMatches(lower, " interface ", 12) + countMatches(lower, " struct ", 12) + countMatches(lower, " record ", 12) +
-	                            countLinePrefixMatches(lower, "class ", 8) + countLinePrefixMatches(lower, "interface ", 8) + countLinePrefixMatches(lower, "struct ", 8) +
-	                            countLinePrefixMatches(lower, "record ", 8);
-	const int csharpNamespaceLines = countLinePrefixMatches(lower, "namespace ", 8) + countMatches(lower, "\nnamespace ", 8);
-	const int csharpUsingLines = countLinePrefixMatches(lower, "using ", 12);
-	const int systemdSectionLines = countLinePrefixMatches(lower, "[unit]", 8) + countLinePrefixMatches(lower, "[service]", 8) + countLinePrefixMatches(lower, "[socket]", 8) +
-	                                countLinePrefixMatches(lower, "[timer]", 8) + countLinePrefixMatches(lower, "[path]", 8) + countLinePrefixMatches(lower, "[mount]", 8) +
-	                                countLinePrefixMatches(lower, "[install]", 8) + countLinePrefixMatches(lower, "[network]", 8) + countLinePrefixMatches(lower, "[netdev]", 8) +
-	                                countLinePrefixMatches(lower, "[match]", 8);
-	const int systemdDirectiveLines = countLinePrefixMatches(lower, "description=", 12) + countLinePrefixMatches(lower, "execstart=", 12) + countLinePrefixMatches(lower, "wantedby=", 12) +
-	                                  countLinePrefixMatches(lower, "after=", 12) + countLinePrefixMatches(lower, "requires=", 12);
+	                            lines.count("class ", 8) + lines.count("interface ", 8) + lines.count("struct ", 8) +
+	                            lines.count("record ", 8);
+	const int csharpNamespaceLines = lines.count("namespace ", 8) + countMatches(lower, "\nnamespace ", 8);
+	const int csharpUsingLines = lines.count("using ", 12);
+	const int systemdSectionLines = lines.count("[unit]", 8) + lines.count("[service]", 8) + lines.count("[socket]", 8) +
+	                                lines.count("[timer]", 8) + lines.count("[path]", 8) + lines.count("[mount]", 8) +
+	                                lines.count("[install]", 8) + lines.count("[network]", 8) + lines.count("[netdev]", 8) +
+	                                lines.count("[match]", 8);
+	const int systemdDirectiveLines = lines.count("description=", 12) + lines.count("execstart=", 12) + lines.count("wantedby=", 12) +
+	                                  lines.count("after=", 12) + lines.count("requires=", 12);
 	const int makeTargetLines = countMakeTargetLikeLines(sample, 16);
 	const int makeRecipeLines = countRecipeTabLines(sample, 16);
 	const int markdownStructureLines = countMarkdownStructureLines(sample, 24);
 	const int latexDocumentLines = countMatches(lower, "\\documentclass", 4) + countMatches(lower, "\\begin{document}", 4) + countMatches(lower, "\\end{document}", 4);
 	const int latexSectionLines = countMatches(lower, "\\section", 12) + countMatches(lower, "\\subsection", 12) + countMatches(lower, "\\chapter", 8) + countMatches(lower, "\\part", 8);
 	const int latexEnvironmentLines = countMatches(lower, "\\begin{", 16) + countMatches(lower, "\\end{", 16);
-	const int basicOptionLines = countLinePrefixMatches(lower, "option ", 8);
-	const int basicProcedureLines = countLinePrefixMatches(lower, "sub ", 12) + countLinePrefixMatches(lower, "function ", 12) + countLinePrefixMatches(lower, "public sub ", 12) +
-	                                countLinePrefixMatches(lower, "private sub ", 12);
-	const int basicBlockLines = countLinePrefixMatches(lower, "end sub", 12) + countLinePrefixMatches(lower, "end function", 12) + countLinePrefixMatches(lower, "end if", 12) +
-	                            countLinePrefixMatches(lower, "end select", 12) + countLinePrefixMatches(lower, "select case", 12);
+	const int basicOptionLines = lines.count("option ", 8);
+	const int basicProcedureLines = lines.count("sub ", 12) + lines.count("function ", 12) + lines.count("public sub ", 12) +
+	                                lines.count("private sub ", 12);
+	const int basicBlockLines = lines.count("end sub", 12) + lines.count("end function", 12) + lines.count("end if", 12) +
+	                            lines.count("end select", 12) + lines.count("select case", 12);
 	const int semicolonCount = countMatches(sample, ";", 32);
 	const int braceCount = countMatches(sample, "{", 32) + countMatches(sample, "}", 32);
 	const int shellControlCount = shellPerlSignals.shellGrammar + shellPerlSignals.shellExpansions + shellPerlSignals.zshCommands + shellPerlSignals.zshExpansions;
@@ -604,7 +633,6 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 		if (containsText(lowerShebang, "python")) addClassificationScore(scores, MRSyntaxLanguage::Python, 14), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Python)] += 2;
 		if (containsText(lowerShebang, "perl")) addClassificationScore(scores, MRSyntaxLanguage::Perl, 14), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Perl)] += 2;
 		if (containsText(lowerShebang, "zsh")) addClassificationScore(scores, MRSyntaxLanguage::Zsh, 14), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Zsh)] += 2;
-		if (bashShebang) addClassificationScore(scores, MRSyntaxLanguage::Bash, 14), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Bash)] += 2;
 		if (containsText(lowerShebang, "fish")) addClassificationScore(scores, MRSyntaxLanguage::Fish, 14), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Fish)] += 2;
 		if (containsText(lowerShebang, "node")) addClassificationScore(scores, MRSyntaxLanguage::JavaScript, 12), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::JavaScript)] += 2;
 		if (containsText(lowerShebang, "make")) addClassificationScore(scores, MRSyntaxLanguage::Make, 8), strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Make)] += 1;
@@ -737,15 +765,15 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	if (fishFunctionLines + fishSetLines + fishSwitchLines + countMatches(lower, "argparse ", 8) > 0)
 		strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Fish)] += std::min(4, fishFunctionLines + fishSetLines + fishSwitchLines + countMatches(lower, "argparse ", 8));
 
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "[unit]", 8) * 6);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "[service]", 8) * 6);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "[install]", 8) * 4);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "execstart=", 12) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "wantedby=", 8) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "description=", 8) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "after=", 8) * 2);
-	addClassificationScore(scores, MRSyntaxLanguage::Systemd, countLinePrefixMatches(lower, "requires=", 8) * 2);
-	if (systemdSectionLines + countLinePrefixMatches(lower, "execstart=", 12) > 0)
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("[unit]", 8) * 6);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("[service]", 8) * 6);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("[install]", 8) * 4);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("execstart=", 12) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("wantedby=", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("description=", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("after=", 8) * 2);
+	addClassificationScore(scores, MRSyntaxLanguage::Systemd, lines.count("requires=", 8) * 2);
+	if (systemdSectionLines + lines.count("execstart=", 12) > 0)
 		strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Systemd)] += 3;
 
 	addClassificationScore(scores, MRSyntaxLanguage::Perl, shellPerlSignals.perlDeclarations * 8);
@@ -757,28 +785,28 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Perl)] +=
 	    std::min(4, shellPerlSignals.perlDeclarations + shellPerlSignals.perlGrammar / 2 + shellPerlSignals.perlBindings + shellPerlSignals.perlQuoteOperators / 2 + shellPerlSignals.perlPod * 2);
 
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "import ", 12));
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "func ", 12) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "guard ", 8) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "let ", 12));
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "var ", 12));
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "extension ", 8) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "protocol ", 8) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "struct ", 8) * 2);
-	addClassificationScore(scores, MRSyntaxLanguage::Swift, countLinePrefixMatches(lower, "enum ", 8) * 2);
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("import ", 12));
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("func ", 12) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("guard ", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("let ", 12));
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("var ", 12));
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("extension ", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("protocol ", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("struct ", 8) * 2);
+	addClassificationScore(scores, MRSyntaxLanguage::Swift, lines.count("enum ", 8) * 2);
 	addClassificationScore(scores, MRSyntaxLanguage::Swift, countMatches(lower, "@available", 8) * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Swift, countMatches(lower, "@mainactor", 8) * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Swift, countMatches(lower, "nil", 16));
 	if (ext == ".swift") strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Swift)] += 2;
-	if (countLinePrefixMatches(lower, "func ", 12) + countLinePrefixMatches(lower, "extension ", 8) + countLinePrefixMatches(lower, "protocol ", 8) > 0)
+	if (lines.count("func ", 12) + lines.count("extension ", 8) + lines.count("protocol ", 8) > 0)
 		strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Swift)] += 2;
 
 	addClassificationScore(scores, MRSyntaxLanguage::Rust, rustFunctionLines * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Rust, rustConcreteBlockLines * 3);
 	addClassificationScore(scores, MRSyntaxLanguage::Rust, rustStructLines * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Rust, countLinePrefixMatches(lower, "use ", 12) * 2);
-	addClassificationScore(scores, MRSyntaxLanguage::Rust, countLinePrefixMatches(lower, "pub use ", 12) * 2);
-	addClassificationScore(scores, MRSyntaxLanguage::Rust, countLinePrefixMatches(lower, "mod ", 12) * 2);
+	addClassificationScore(scores, MRSyntaxLanguage::Rust, lines.count("use ", 12) * 2);
+	addClassificationScore(scores, MRSyntaxLanguage::Rust, lines.count("pub use ", 12) * 2);
+	addClassificationScore(scores, MRSyntaxLanguage::Rust, lines.count("mod ", 12) * 2);
 	addClassificationScore(scores, MRSyntaxLanguage::Rust, countMatches(lower, "::", 16) * 2);
 	addClassificationScore(scores, MRSyntaxLanguage::Rust, countMatches(lower, "match ", 12) * 3);
 	addClassificationScore(scores, MRSyntaxLanguage::Rust, countMatches(lower, "let ", 16));
@@ -803,8 +831,8 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	if (goPackageLines + goImportLines + goFunctionLines + goTypeLines > 0)
 		strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Go)] += std::min(4, goPackageLines + goImportLines + goFunctionLines + goTypeLines);
 
-	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, countLinePrefixMatches(lower, "package ", 8) * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, countLinePrefixMatches(lower, "import ", 12));
+	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, lines.count("package ", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, lines.count("import ", 12));
 	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, kotlinFunctionLines * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, kotlinTypeLines * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Kotlin, kotlinValueLines * 2);
@@ -836,7 +864,7 @@ MRSyntaxClassification tmrClassifySyntaxLanguage(const std::string &path, const 
 	addClassificationScore(scores, MRSyntaxLanguage::Basic, basicOptionLines * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Basic, basicProcedureLines * 4);
 	addClassificationScore(scores, MRSyntaxLanguage::Basic, basicBlockLines * 3);
-	addClassificationScore(scores, MRSyntaxLanguage::Basic, countLinePrefixMatches(lower, "rem ", 8) * 3);
+	addClassificationScore(scores, MRSyntaxLanguage::Basic, lines.count("rem ", 8) * 3);
 	if (basicOptionLines + basicProcedureLines + basicBlockLines > 0)
 		strongSignals[syntaxLanguageIndex(MRSyntaxLanguage::Basic)] += std::min(4, basicOptionLines + basicProcedureLines + basicBlockLines);
 
