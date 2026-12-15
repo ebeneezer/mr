@@ -359,7 +359,8 @@ class MRMacroModelessWindow final : public TWindow, public MRDesktopWindow {
 
 		if (event.what == evKeyDown) {
 			const unsigned char typedChar = static_cast<unsigned char>(event.keyDown.charScan.charCode);
-			const ushort hotKey = typedChar >= 32 ? static_cast<ushort>(std::toupper(typedChar)) : event.keyDown.keyCode;
+			const ushort key = event.keyDown.keyCode;
+			const ushort hotKey = typedChar >= 32 ? static_cast<ushort>(std::toupper(typedChar)) : (key == kbCtrlI ? kbTab : key);
 
 			for (std::size_t index = 0; index < hotKeys.size(); ++index)
 				if (hotKeys[index].first == hotKey) {
@@ -367,6 +368,13 @@ class MRMacroModelessWindow final : public TWindow, public MRDesktopWindow {
 					clearEvent(event);
 					return;
 				}
+
+			// The controls are siblings inside the content group, not the window.
+			if (contentGroup != nullptr && (key == kbTab || key == kbCtrlI || key == kbShiftTab) && !desktopMinimized()) {
+				contentGroup->selectNext(key == kbShiftTab ? True : False);
+				clearEvent(event);
+				return;
+			}
 		}
 
 		if (event.what == evCommand && event.message.command == cmClose) {
