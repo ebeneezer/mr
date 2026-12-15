@@ -78,6 +78,13 @@ bool mrvmIsStringLike(const Value &value) {
 	return value.type == TYPE_STR || value.type == TYPE_CHAR;
 }
 
+std::string_view mrvmStringBytes(const Value &value) noexcept {
+	if (value.type == TYPE_STR) return value.s;
+	// As in mrvmCharToString, CHAR(0) denotes an empty string.
+	if (value.c == 0) return std::string_view();
+	return std::string_view(reinterpret_cast<const char *>(&value.c), 1);
+}
+
 bool mrvmIsNumeric(const Value &value) {
 	return value.type == TYPE_INT || value.type == TYPE_REAL;
 }
@@ -137,10 +144,9 @@ bool mrvmValueHasContent(const Value &value) {
 
 int mrvmCompareValues(const Value &a, const Value &b) {
 	if (mrvmIsStringLike(a) && mrvmIsStringLike(b)) {
-		std::string as = mrvmValueAsString(a);
-		std::string bs = mrvmValueAsString(b);
-		if (as < bs) return -1;
-		if (as > bs) return 1;
+		const int comparison = mrvmStringBytes(a).compare(mrvmStringBytes(b));
+		if (comparison < 0) return -1;
+		if (comparison > 0) return 1;
 		return 0;
 	}
 

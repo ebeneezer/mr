@@ -189,7 +189,7 @@ Value MRVMIntrinsics::apply(const std::string &name, const std::vector<Value> &a
 		}
 		case MRVMIntrinsic::Ascii: {
 			if (args.size() != 1 || !mrvmIsStringLike(args[0])) throw std::runtime_error("ASCII expects one string argument.");
-			std::string s = mrvmValueAsString(args[0]);
+			const std::string_view s = mrvmStringBytes(args[0]);
 			return mrvmMakeInt(s.empty() ? 0 : static_cast<unsigned char>(s[0]));
 		}
 		case MRVMIntrinsic::Caps: {
@@ -197,52 +197,50 @@ Value MRVMIntrinsics::apply(const std::string &name, const std::vector<Value> &a
 			return mrvmMakeString(mrvmUpperKey(mrvmValueAsString(args[0])));
 		}
 		case MRVMIntrinsic::Copy: {
-			std::string s;
 			int pos;
 			int count;
 			std::size_t start;
 			if (args.size() != 3 || !mrvmIsStringLike(args[0]) || args[1].type != TYPE_INT || args[2].type != TYPE_INT) throw std::runtime_error("COPY expects (string, int, int).");
-			s = mrvmValueAsString(args[0]);
+			const std::string_view s = mrvmStringBytes(args[0]);
 			pos = mrvmCheckedStringIndex(args[1].i);
 			count = args[2].i;
 			if (count < 0) throw std::runtime_error("Invalid string index on string copy operation.");
 			if (static_cast<std::size_t>(pos) > s.size()) return mrvmMakeString("");
 			start = static_cast<std::size_t>(pos - 1);
-			return mrvmMakeString(s.substr(start, static_cast<std::size_t>(count)));
+			Value result;
+			result.type = TYPE_STR;
+			result.s.assign(s.substr(start, static_cast<std::size_t>(count)));
+			return result;
 		}
 		case MRVMIntrinsic::Length: {
 			if (args.size() != 1 || !mrvmIsStringLike(args[0])) throw std::runtime_error("LENGTH expects one string argument.");
-			return mrvmMakeInt(static_cast<int>(mrvmValueAsString(args[0]).size()));
+			return mrvmMakeInt(static_cast<int>(mrvmStringBytes(args[0]).size()));
 		}
 		case MRVMIntrinsic::Len: {
 			if (args.size() != 1 || (!mrvmIsStringLike(args[0]) && !mrvmValueIsArrayType(args[0].type))) throw std::runtime_error("LEN expects one string or array argument.");
 			if (mrvmValueIsArrayType(args[0].type)) return mrvmMakeInt(static_cast<int>(args[0].arrayValues.size()));
-			return mrvmMakeInt(static_cast<int>(mrvmValueAsString(args[0]).size()));
+			return mrvmMakeInt(static_cast<int>(mrvmStringBytes(args[0]).size()));
 		}
 		case MRVMIntrinsic::Pos: {
-			std::string needle;
-			std::string haystack;
 			std::size_t pos;
 			if (args.size() != 2 || !mrvmIsStringLike(args[0]) || !mrvmIsStringLike(args[1])) throw std::runtime_error("POS expects (substring, string).");
-			needle = mrvmValueAsString(args[0]);
-			haystack = mrvmValueAsString(args[1]);
+			const std::string_view needle = mrvmStringBytes(args[0]);
+			const std::string_view haystack = mrvmStringBytes(args[1]);
 			if (needle.empty()) return mrvmMakeInt(1);
 			pos = haystack.find(needle);
-			return mrvmMakeInt(pos == std::string::npos ? 0 : static_cast<int>(pos + 1));
+			return mrvmMakeInt(pos == std::string_view::npos ? 0 : static_cast<int>(pos + 1));
 		}
 		case MRVMIntrinsic::Xpos: {
-			std::string needle;
-			std::string haystack;
 			int startPos;
 			std::size_t pos;
 			if (args.size() != 3 || !mrvmIsStringLike(args[0]) || !mrvmIsStringLike(args[1]) || args[2].type != TYPE_INT) throw std::runtime_error("XPOS expects (substring, string, int).");
-			needle = mrvmValueAsString(args[0]);
-			haystack = mrvmValueAsString(args[1]);
+			const std::string_view needle = mrvmStringBytes(args[0]);
+			const std::string_view haystack = mrvmStringBytes(args[1]);
 			startPos = mrvmCheckedStringIndex(args[2].i);
 			if (needle.empty()) return mrvmMakeInt(startPos <= static_cast<int>(haystack.size()) + 1 ? startPos : 0);
 			if (static_cast<std::size_t>(startPos) > haystack.size()) return mrvmMakeInt(0);
 			pos = haystack.find(needle, static_cast<std::size_t>(startPos - 1));
-			return mrvmMakeInt(pos == std::string::npos ? 0 : static_cast<int>(pos + 1));
+			return mrvmMakeInt(pos == std::string_view::npos ? 0 : static_cast<int>(pos + 1));
 		}
 		case MRVMIntrinsic::StrDel: {
 			std::string s;

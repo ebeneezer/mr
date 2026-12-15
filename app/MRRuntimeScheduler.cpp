@@ -7,6 +7,7 @@
 #include "../ui/MRWindowSupport.hpp"
 
 #include <mutex>
+#include <utility>
 
 namespace {
 std::mutex runtimeSchedulerMutex;
@@ -318,17 +319,18 @@ std::size_t pumpRuntimeScheduler(std::uint64_t nowMs, std::uint64_t *nextWakeupM
 	std::vector<RuntimeSchedulerDueConsumer> dueConsumers;
 	{
 		std::lock_guard<std::mutex> lock(runtimeSchedulerMutex);
-		std::vector<MRRuntimeScheduledConsumerId> consumerIds = mrvmRuntimeScheduledConsumerIds();
 		const std::uint64_t nextPumpMs = mrvmRuntimeSchedulerNextPumpMs();
 		std::uint64_t nextDueCandidate = 0;
 		if (nextWakeupMs != nullptr) *nextWakeupMs = nextPumpMs;
 
+		// Registration and removal reset the deadline under this same lock.
+		if (nextPumpMs != 0 && nowMs < nextPumpMs) return 0;
+		const std::vector<MRRuntimeScheduledConsumerId> consumerIds = mrvmRuntimeScheduledConsumerIds();
 		if (consumerIds.empty()) {
 			if (nextPumpMs != 0) mrvmStoreRuntimeSchedulerNextPumpMs(0);
 			if (nextWakeupMs != nullptr) *nextWakeupMs = 0;
 			return 0;
 		}
-		if (nextPumpMs != 0 && nowMs < nextPumpMs) return 0;
 		for (std::size_t consumerIndex = 0; consumerIndex < consumerIds.size(); ++consumerIndex) {
 			const MRRuntimeScheduledConsumerId consumerId = consumerIds[consumerIndex];
 			std::uint64_t intervalMs = 0;
@@ -355,10 +357,10 @@ std::size_t pumpRuntimeScheduler(std::uint64_t nowMs, std::uint64_t *nextWakeupM
 			logEvents.push_back(recordRuntimeSchedulerEventLocked(consumer.consumerId, consumer.config, MRRuntimeSchedulerEventKind::TickDue, MRRuntimeSchedulerSkipReason::None, 0, 0, dueAtMs, nowMs, "tick due; requesting execution session"));
 			RuntimeSchedulerDueConsumer dueConsumer;
 			dueConsumer.consumerId = consumer.consumerId;
-			dueConsumer.config = consumer.config;
+			dueConsumer.config = std::move(consumer.config);
 			dueConsumer.dueAtMs = dueAtMs;
 			dueConsumer.observedAtMs = nowMs;
-			dueConsumers.push_back(dueConsumer);
+			dueConsumers.push_back(std::move(dueConsumer));
 		}
 		mrvmStoreRuntimeSchedulerNextPumpMs(nextDueCandidate);
 		if (nextWakeupMs != nullptr) *nextWakeupMs = nextDueCandidate;

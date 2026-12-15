@@ -69,12 +69,6 @@ std::uint64_t valueAsUint64(const Value &value, std::uint64_t fallback) {
 	return fallback;
 }
 
-std::string valueAsString(const Value &value) {
-	if (value.type == TYPE_STR) return value.s;
-	if (value.type == TYPE_INT) return std::to_string(value.i);
-	return std::string();
-}
-
 void hashWriteInt(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, int value) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
@@ -94,24 +88,23 @@ void hashWriteString(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::str
 }
 
 int hashReadInt(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, int fallback = 0) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-
-	if (!mrvmHashContainsValue(store, store, hash, key)) return fallback;
-	return valueAsInt(mrvmHashReadValue(store, store, hash, key), fallback);
+	Value value;
+	if (!runtimeKv.globalStore().tryRead(hash.hashHandle, key, value)) return fallback;
+	return valueAsInt(value, fallback);
 }
 
 std::uint64_t hashReadUint(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, std::uint64_t fallback = 0) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-
-	if (!mrvmHashContainsValue(store, store, hash, key)) return fallback;
-	return valueAsUint64(mrvmHashReadValue(store, store, hash, key), fallback);
+	Value value;
+	if (!runtimeKv.globalStore().tryRead(hash.hashHandle, key, value)) return fallback;
+	return valueAsUint64(value, fallback);
 }
 
 std::string hashReadString(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-
-	if (!mrvmHashContainsValue(store, store, hash, key)) return std::string();
-	return valueAsString(mrvmHashReadValue(store, store, hash, key));
+	Value value;
+	if (!runtimeKv.globalStore().tryRead(hash.hashHandle, key, value)) return std::string();
+	if (value.type == TYPE_STR) return std::move(value.s);
+	if (value.type == TYPE_INT) return std::to_string(value.i);
+	return std::string();
 }
 
 Value copyValueToGlobalStore(MRVMRuntimeKv &runtimeKv, const Value &value, MRVMHashStore &localStore) {
@@ -401,9 +394,7 @@ bool mrvmExecSessionsReadClosureVariable(MRVMRuntimeKv &runtimeKv, const std::st
 
 	if (closureId.empty()) return false;
 	if (!findClosureState(runtimeKv, closureId, state)) return false;
-	if (state.type != TYPE_HASH || !mrvmHashContainsValue(globalStore, globalStore, state, name)) return false;
-	value = mrvmHashReadValue(globalStore, globalStore, state, name);
-	return true;
+	return state.type == TYPE_HASH && globalStore.tryRead(state.hashHandle, name, value);
 }
 
 bool mrvmExecSessionsWriteClosureVariable(MRVMRuntimeKv &runtimeKv, const std::string &closureId, const std::string &name, const Value &value, MRVMHashStore &localStore, Value *storedValue) {
@@ -429,9 +420,7 @@ bool mrvmExecSessionsReadSessionVariable(MRVMRuntimeKv &runtimeKv, MRMacroExecut
 	MRVMHashStore &globalStore = runtimeKv.globalStore();
 
 	if (!findSessionVariables(runtimeKv, sessionId, variables)) return false;
-	if (!mrvmHashContainsValue(globalStore, globalStore, variables, name)) return false;
-	value = mrvmHashReadValue(globalStore, globalStore, variables, name);
-	return true;
+	return globalStore.tryRead(variables.hashHandle, name, value);
 }
 
 bool mrvmExecSessionsWriteSessionVariable(MRVMRuntimeKv &runtimeKv, MRMacroExecutionSessionId sessionId, const std::string &name, const Value &value, MRVMHashStore &localStore, Value *storedValue) {

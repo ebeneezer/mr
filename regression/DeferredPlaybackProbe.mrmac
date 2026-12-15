@@ -1,0 +1,14 @@
+$MACRO_FILE DeferredPlaybackProbe;
+
+$MACRO DeferredPlaybackProbe FROM EDIT;
+DEF_INT(I);
+TEXT('STAGED');
+I := 1;
+WHILE I <= 1536 DO
+    MARQUEE('Playback ' + STR(I));
+    IF I = 47 THEN
+        DELAY(150);
+    END;
+    I := I + 1;
+END;
+END_MACRO;

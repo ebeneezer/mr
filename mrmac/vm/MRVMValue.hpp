@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <string>
+#include <string_view>
 
 class MRVMHashStore;
 
@@ -16,6 +17,8 @@ VirtualMachine::Value mrvmMakeChar(unsigned char value);
 VirtualMachine::Value mrvmMakeHash(int handle, bool globalStorage = false);
 std::string mrvmCharToString(unsigned char c);
 bool mrvmIsStringLike(const VirtualMachine::Value &value);
+// Borrows an already checked string or character for the lifetime of the argument.
+std::string_view mrvmStringBytes(const VirtualMachine::Value &value) noexcept;
 bool mrvmIsNumeric(const VirtualMachine::Value &value);
 std::string mrvmValueAsString(const VirtualMachine::Value &value);
 double mrvmValueAsReal(const VirtualMachine::Value &value);

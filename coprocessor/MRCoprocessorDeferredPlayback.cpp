@@ -414,44 +414,27 @@ struct MacroScreenView {
 };
 
 struct DeferredMacroUiPlayback {
-	std::size_t documentId;
+	std::size_t documentId = 0;
 	std::string displayName;
-	std::vector<MRMacroDeferredUiCommand> commands;
-	std::size_t nextIndex;
-	std::size_t appliedCount;
-	std::size_t skippedCount;
-	std::size_t failedCount;
-	std::uint64_t observedScreenEpoch;
-	bool waitingForDelay;
-	std::chrono::steady_clock::time_point resumeAfter;
+	std::size_t commandCount = 0;
+	std::size_t nextIndex = 0;
+	std::size_t appliedCount = 0;
+	std::size_t skippedCount = 0;
+	std::size_t failedCount = 0;
+	std::uint64_t observedScreenEpoch = 0;
+	bool waitingForDelay = false;
+	std::chrono::steady_clock::time_point resumeAfter = std::chrono::steady_clock::time_point::min();
 	MacroScreenModel screenModel;
-
-	DeferredMacroUiPlayback(std::size_t aDocumentId, std::string aDisplayName, std::vector<MRMacroDeferredUiCommand> aCommands) : documentId(aDocumentId), displayName(std::move(aDisplayName)), commands(std::move(aCommands)), nextIndex(0), appliedCount(0), skippedCount(0), failedCount(0), observedScreenEpoch(0), waitingForDelay(false), resumeAfter(std::chrono::steady_clock::time_point::min()), screenModel() {
-	}
+	// Only the pending slice is copied out of DEFERREDUI under the VM lock.
+	std::vector<MRMacroDeferredUiCommand> commands;
 };
 
 using RuntimeValue = VirtualMachine::Value;
 
-RuntimeValue deferredPlaybackRoot(MRVMRuntimeKv &runtimeKv) {
-	return runtimeKv.ensureRoot("DEFERREDUI");
-}
-
-RuntimeValue deferredPlaybackQueue(MRVMRuntimeKv &runtimeKv) {
-	return runtimeKv.ensureChild(deferredPlaybackRoot(runtimeKv), "playbackQueue");
-}
-
-bool deferredReadValue(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const char *key, RuntimeValue &value) {
-	MRVMHashStore &store = runtimeKv.globalStore();
-
-	if (!mrvmHashContainsValue(store, store, parent, key)) return false;
-	value = mrvmHashReadValue(store, store, parent, key);
-	return true;
-}
-
 int deferredReadInt(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const char *key, int fallback = 0) {
 	RuntimeValue value;
 
-	if (!deferredReadValue(runtimeKv, parent, key, value) || value.type != TYPE_INT) return fallback;
+	if (!runtimeKv.globalStore().tryRead(parent.hashHandle, key, value) || value.type != TYPE_INT) return fallback;
 	return value.i;
 }
 
@@ -465,7 +448,7 @@ std::uint64_t deferredParseUnsigned(const std::string &text) {
 std::uint64_t deferredReadUnsigned(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const char *key) {
 	RuntimeValue value;
 
-	if (!deferredReadValue(runtimeKv, parent, key, value)) return 0;
+	if (!runtimeKv.globalStore().tryRead(parent.hashHandle, key, value)) return 0;
 	if (value.type == TYPE_STR) return deferredParseUnsigned(value.s);
 	if (value.type == TYPE_INT) return value.i > 0 ? static_cast<std::uint64_t>(value.i) : 0;
 	return 0;
@@ -474,8 +457,8 @@ std::uint64_t deferredReadUnsigned(MRVMRuntimeKv &runtimeKv, const RuntimeValue 
 std::string deferredReadString(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const char *key) {
 	RuntimeValue value;
 
-	if (!deferredReadValue(runtimeKv, parent, key, value) || value.type != TYPE_STR) return std::string();
-	return value.s;
+	if (!runtimeKv.globalStore().tryRead(parent.hashHandle, key, value) || value.type != TYPE_STR) return std::string();
+	return std::move(value.s);
 }
 
 void deferredWriteInt(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const char *key, int value) {
@@ -592,7 +575,7 @@ std::uint64_t steadyClockMillis(const std::chrono::steady_clock::time_point &val
 	return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(value.time_since_epoch()).count());
 }
 
-void writeDeferredPlayback(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const DeferredMacroUiPlayback &playback, bool writeCommands) {
+void writeDeferredPlayback(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, const DeferredMacroUiPlayback &playback) {
 	deferredWriteUnsigned(runtimeKv, parent, "documentId", playback.documentId);
 	deferredWriteString(runtimeKv, parent, "displayName", playback.displayName);
 	deferredWriteUnsigned(runtimeKv, parent, "nextIndex", playback.nextIndex);
@@ -603,37 +586,38 @@ void writeDeferredPlayback(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent,
 	deferredWriteInt(runtimeKv, parent, "waitingForDelay", playback.waitingForDelay ? 1 : 0);
 	deferredWriteUnsigned(runtimeKv, parent, "resumeAfterMs", steadyClockMillis(playback.resumeAfter));
 	writeMacroScreenModel(runtimeKv, runtimeKv.replaceChild(parent, "screenModel"), playback.screenModel);
-	if (!writeCommands) return;
-	RuntimeValue commands = runtimeKv.replaceChild(parent, "commands");
-	deferredWriteUnsigned(runtimeKv, commands, "count", playback.commands.size());
-	for (std::size_t i = 0; i < playback.commands.size(); ++i)
-		writeDeferredCommand(runtimeKv, runtimeKv.ensureChild(commands, std::to_string(i)), playback.commands[i]);
 }
 
-bool readDeferredPlayback(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, DeferredMacroUiPlayback &playback) {
+bool readDeferredPlayback(MRVMRuntimeKv &runtimeKv, const RuntimeValue &parent, std::size_t budget, DeferredMacroUiPlayback &playback) {
 	RuntimeValue commands;
-	std::vector<MRMacroDeferredUiCommand> storedCommands;
-
 	if (!runtimeKv.findChild(parent, "commands", commands)) return false;
-	const std::size_t count = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, commands, "count"));
-	storedCommands.reserve(count);
-	for (std::size_t i = 0; i < count; ++i) {
-		RuntimeValue command;
-		if (!runtimeKv.findChild(commands, std::to_string(i), command)) return false;
-		storedCommands.push_back(readDeferredCommand(runtimeKv, command));
+
+	playback = DeferredMacroUiPlayback();
+	if (deferredReadInt(runtimeKv, parent, "waitingForDelay") != 0) {
+		const std::uint64_t resumeAfterMs = deferredReadUnsigned(runtimeKv, parent, "resumeAfterMs");
+		if (resumeAfterMs > steadyClockMillis(std::chrono::steady_clock::now())) {
+			playback.waitingForDelay = true;
+			playback.resumeAfter = std::chrono::steady_clock::time_point(std::chrono::milliseconds(resumeAfterMs));
+			return true;
+		}
 	}
-	playback = DeferredMacroUiPlayback(
-	    static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, parent, "documentId")),
-	    deferredReadString(runtimeKv, parent, "displayName"),
-	    std::move(storedCommands));
+	playback.commandCount = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, commands, "count"));
 	playback.nextIndex = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, parent, "nextIndex"));
+	if (playback.nextIndex > playback.commandCount) return false;
+	const std::size_t count = std::min(budget, playback.commandCount - playback.nextIndex);
+	playback.commands.reserve(count);
+	for (std::size_t offset = 0; offset < count; ++offset) {
+		RuntimeValue command;
+		if (!runtimeKv.findChild(commands, std::to_string(playback.nextIndex + offset), command)) return false;
+		playback.commands.push_back(readDeferredCommand(runtimeKv, command));
+		if (playback.commands.back().type == mrducDelay) break;
+	}
+	playback.documentId = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, parent, "documentId"));
+	playback.displayName = deferredReadString(runtimeKv, parent, "displayName");
 	playback.appliedCount = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, parent, "appliedCount"));
 	playback.skippedCount = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, parent, "skippedCount"));
 	playback.failedCount = static_cast<std::size_t>(deferredReadUnsigned(runtimeKv, parent, "failedCount"));
 	playback.observedScreenEpoch = deferredReadUnsigned(runtimeKv, parent, "observedScreenEpoch");
-	playback.waitingForDelay = deferredReadInt(runtimeKv, parent, "waitingForDelay") != 0;
-	const std::uint64_t resumeAfterMs = deferredReadUnsigned(runtimeKv, parent, "resumeAfterMs");
-	playback.resumeAfter = resumeAfterMs != 0 ? std::chrono::steady_clock::time_point(std::chrono::milliseconds(resumeAfterMs)) : std::chrono::steady_clock::time_point::min();
 	RuntimeValue model;
 	if (runtimeKv.findChild(parent, "screenModel", model)) readMacroScreenModel(runtimeKv, model, playback.screenModel);
 	return true;
@@ -652,7 +636,7 @@ std::vector<std::uint64_t> deferredPlaybackIds(MRVMRuntimeKv &runtimeKv, const R
 	return ids;
 }
 
-bool loadFirstDeferredPlayback(std::uint64_t &playbackId, DeferredMacroUiPlayback &playback) {
+bool loadFirstDeferredPlayback(std::uint64_t &playbackId, DeferredMacroUiPlayback &playback, std::size_t budget) {
 	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
 	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
 	RuntimeValue root;
@@ -664,7 +648,7 @@ bool loadFirstDeferredPlayback(std::uint64_t &playbackId, DeferredMacroUiPlaybac
 	for (std::uint64_t id : ids) {
 		RuntimeValue stored;
 		if (!runtimeKv.findChild(queue, std::to_string(id), stored)) continue;
-		if (!readDeferredPlayback(runtimeKv, stored, playback)) {
+		if (!readDeferredPlayback(runtimeKv, stored, budget, playback)) {
 			static_cast<void>(runtimeKv.eraseChild(queue, std::to_string(id)));
 			continue;
 		}
@@ -682,7 +666,7 @@ void storeDeferredPlaybackProgress(std::uint64_t playbackId, const DeferredMacro
 	RuntimeValue stored;
 
 	if (playbackId == 0 || !runtimeKv.findRoot("DEFERREDUI", root) || !runtimeKv.findChild(root, "playbackQueue", queue) || !runtimeKv.findChild(queue, std::to_string(playbackId), stored)) return;
-	writeDeferredPlayback(runtimeKv, stored, playback, false);
+	writeDeferredPlayback(runtimeKv, stored, playback);
 }
 
 void eraseDeferredPlayback(std::uint64_t playbackId) {
@@ -699,13 +683,20 @@ void queueDeferredMacroUiPlaybackInternal(std::size_t documentId, const std::str
 	if (commands.empty()) return;
 	std::lock_guard<std::recursive_mutex> lock(mrvmExecutionMutex());
 	MRVMRuntimeKv &runtimeKv = mrvmRuntimeKv();
-	const RuntimeValue root = deferredPlaybackRoot(runtimeKv);
-	const RuntimeValue queue = deferredPlaybackQueue(runtimeKv);
+	const RuntimeValue root = runtimeKv.ensureRoot("DEFERREDUI");
+	const RuntimeValue queue = runtimeKv.ensureChild(root, "playbackQueue");
 	const std::uint64_t playbackId = deferredReadUnsigned(runtimeKv, root, "nextPlaybackId") + 1;
-	const DeferredMacroUiPlayback playback(documentId, displayName, commands);
+	DeferredMacroUiPlayback playback;
+	playback.documentId = documentId;
+	playback.displayName = displayName;
 
 	deferredWriteUnsigned(runtimeKv, root, "nextPlaybackId", playbackId);
-	writeDeferredPlayback(runtimeKv, runtimeKv.replaceChild(queue, std::to_string(playbackId)), playback, true);
+	const RuntimeValue stored = runtimeKv.replaceChild(queue, std::to_string(playbackId));
+	writeDeferredPlayback(runtimeKv, stored, playback);
+	const RuntimeValue entries = runtimeKv.ensureChild(stored, "commands");
+	deferredWriteUnsigned(runtimeKv, entries, "count", commands.size());
+	for (std::size_t i = 0; i < commands.size(); ++i)
+		writeDeferredCommand(runtimeKv, runtimeKv.ensureChild(entries, std::to_string(i)), commands[i]);
 }
 
 void logDeferredMacroUiPlaybackSummary(const DeferredMacroUiPlayback &playback) {
@@ -718,20 +709,13 @@ std::uint64_t pumpDeferredMacroUiPlaybackQueue() {
 	const auto deadline = std::chrono::steady_clock::now() + kMacroUiPlaybackBudgetSlice;
 	std::size_t remainingCommands = kMacroUiPlaybackBudgetCommands;
 	std::uint64_t playbackId = 0;
-	DeferredMacroUiPlayback playback(0, std::string(), std::vector<MRMacroDeferredUiCommand>());
+	DeferredMacroUiPlayback playback;
 
-	while (loadFirstDeferredPlayback(playbackId, playback)) {
+	while (loadFirstDeferredPlayback(playbackId, playback, remainingCommands)) {
 		if (remainingCommands == 0 || std::chrono::steady_clock::now() >= deadline)
 			return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()) + 1;
+		if (playback.waitingForDelay) return steadyClockMillis(playback.resumeAfter);
 		MREditWindow *targetWindow = findEditWindowByBufferId(static_cast<int>(playback.documentId));
-
-		if (playback.waitingForDelay) {
-			if (std::chrono::steady_clock::now() < playback.resumeAfter) {
-				return static_cast<std::uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(playback.resumeAfter.time_since_epoch()).count());
-			}
-			playback.waitingForDelay = false;
-			playback.resumeAfter = std::chrono::steady_clock::time_point::min();
-		}
 		{
 			const std::uint64_t liveEpoch = mrvmUiScreenMutationEpoch();
 			if (playback.observedScreenEpoch == 0) playback.observedScreenEpoch = liveEpoch;
@@ -744,8 +728,8 @@ std::uint64_t pumpDeferredMacroUiPlaybackQueue() {
 		if (targetWindow != nullptr) mrvmUiSetCurrentWindow(targetWindow);
 		mrvmUiBeginMacroScreenBatch();
 
-		while (playback.nextIndex < playback.commands.size() && remainingCommands > 0 && std::chrono::steady_clock::now() < deadline) {
-			const MRMacroDeferredUiCommand &command = playback.commands[playback.nextIndex];
+		for (const MRMacroDeferredUiCommand &command : playback.commands) {
+			if (std::chrono::steady_clock::now() >= deadline) break;
 			++playback.nextIndex;
 			--remainingCommands;
 
@@ -773,7 +757,7 @@ std::uint64_t pumpDeferredMacroUiPlaybackQueue() {
 		}
 		mrvmUiEndMacroScreenBatch();
 
-		if (playback.nextIndex >= playback.commands.size() && !playback.waitingForDelay) {
+		if (playback.nextIndex >= playback.commandCount && !playback.waitingForDelay) {
 			logDeferredMacroUiPlaybackSummary(playback);
 			eraseDeferredPlayback(playbackId);
 			continue;
