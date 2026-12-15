@@ -924,6 +924,8 @@ mrmac/mrmac.o: mrmac/mrmac.c mrmac/mrmac.h
 # 2. Dependencies for C++ compilation
 $(CXX_OBJECTS): | $(ABOUT_QUOTES_GENERATED) $(HELP_MARKDOWN_GENERATED)
 $(HELP_CONTEXT_OBJECTS): $(HELP_TOPICS_GENERATED)
+app/MREditorApp.o app/MREditorAppMacroRecording.o app/MREditorAppPresentation.o app/MREditorAppStartup.o \
+mrmac/ui/conventional/MRVMScreen.o mrmac/ui/conventional/MRVMScreenState.o: mrmac/ui/conventional/MRVMScreenState.hpp
 app/MRUpdateInstall.o app/commands/MRExternalCommand.o app/commands/MRLogViewer.o app/services/MRGdbSession.o \
 config/settings/MRSettingsCompilerProfiles.o config/settings/MRSettingsPaths.o mrmac/vm/MRVMProcessRuntime.o ui/MRHelpSystem.o: app/utils/MRFileIOUtils.hpp
 
