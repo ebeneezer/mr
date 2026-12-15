@@ -2,7 +2,7 @@
 
 set -eu
 
-release_version="0.3.7"
+release_version="0.63.0"
 release_epoch="@MR_RELEASE_EPOCH@"
 prefix="/usr/local"
 
