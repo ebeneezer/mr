@@ -4,7 +4,8 @@
 
 namespace {
 
-constexpr std::size_t kLineIndexPacketBytes = static_cast<std::size_t>(8) * 1024 * 1024;
+constexpr std::size_t kLineIndexFocusBytes = 8 * 1024 * 1024;
+constexpr std::size_t kMaxLineIndexPacketBytes = 128 * 1024 * 1024;
 
 mr::coprocessor::WorkDirection coprocessorDirection(mr::editor::LineIndexScanDirection direction) noexcept {
 	return direction == mr::editor::LineIndexScanDirection::Bof ? mr::coprocessor::WorkDirection::Bof : mr::coprocessor::WorkDirection::Eof;
@@ -118,7 +119,7 @@ void MRFileEditor::scheduleLineIndexWarmupIfNeeded() {
 	const std::size_t documentId = mBufferModel.documentId();
 	const std::size_t version = mBufferModel.version();
 	const std::size_t focusOffset = std::min(mBufferModel.cursor(), mBufferModel.length());
-	const std::size_t focusBucket = focusOffset / kLineIndexPacketBytes;
+	const std::size_t focusBucket = focusOffset / kLineIndexFocusBytes;
 	const bool differentDocument = mLineIndexWarmupState.documentId != documentId || mLineIndexWarmupState.version != version;
 	if (differentDocument) {
 		static_cast<void>(cancelLineIndexWarmup());
@@ -138,8 +139,13 @@ void MRFileEditor::scheduleLineIndexWarmupIfNeeded() {
 	const std::size_t workerBudget = std::max<std::size_t>(1, mr::coprocessor::globalCoprocessor().allowedCoreCount());
 	if (currentGenerationTasks >= workerBudget) return;
 
+	// Use short initial reads while the editor draws the first page. Larger
+	// follow-up packets reduce launches without delaying cancellation checks.
+	const std::size_t length = mBufferModel.length();
+	const std::size_t share = length / workerBudget + (length % workerBudget != 0);
+	const std::size_t packetBytes = differentDocument ? kLineIndexFocusBytes : std::clamp(share, kLineIndexFocusBytes, kMaxLineIndexPacketBytes);
 	std::vector<mr::editor::LineIndexScanReservation> reservations =
-	    mBufferModel.reserveLineIndexScanSpans(mLineIndexWarmupState.focusOffset, workerBudget - currentGenerationTasks, kLineIndexPacketBytes);
+	    mBufferModel.reserveLineIndexScanSpans(mLineIndexWarmupState.focusOffset, workerBudget - currentGenerationTasks, packetBytes);
 	if (reservations.empty()) return;
 	const MRTextBufferModel::ReadSnapshot snapshot = mBufferModel.readSnapshot();
 	const std::uint64_t generation = mLineIndexWarmupState.generation;
