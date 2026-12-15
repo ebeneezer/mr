@@ -21,14 +21,12 @@ struct MRTextSaveOptions {
 };
 
 struct MRTextSaveStreamState {
-	std::string currentLine;
-	std::string bufferedLine;
-	std::string expandedScratch;
-	bool hasBufferedLine = false;
+	// Only trailing whitespace can still be discarded at the next piece.
+	std::string pendingWhitespace;
+	std::size_t column = 0;
+	bool pendingLineEnding = false;
 	bool pendingCarriageReturn = false;
 	bool deferredCtrlZ = false;
-	bool emittedAnyByte = false;
-	unsigned char lastEmittedByte = 0;
 };
 
 bool readTextFile(const std::string &path, std::string &out);

@@ -13,6 +13,44 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <copyfile.h>
+#endif
+
+namespace {
+bool canSaveTextVerbatim(const mr::editor::TextDocument &document, const MRTextSaveOptions &options) {
+	if (options.eofCtrlZ || (options.eofCrLf && !options.legacyLineEndings)) return false;
+	char previous = 0;
+	for (std::size_t i = 0; i < document.pieceCount(); ++i) {
+		const auto piece = document.pieceChunk(i);
+		if (!piece.length) continue;
+		const std::string_view text(piece.data, piece.length);
+		if (!options.useTabs && text.find('\t') != std::string_view::npos) return false;
+		if (!options.legacyLineEndings && text.find('\r') != std::string_view::npos) return false;
+		if (options.legacyLineEndings || options.truncateTrailingWhitespace) {
+			std::size_t start = 0;
+			const char delimiter = options.legacyLineEndings ? '\r' : '\n';
+			while (start < text.size()) {
+				const std::size_t end = text.find(delimiter, start);
+				const std::size_t limit = end == std::string_view::npos ? text.size() : end;
+				if (options.legacyLineEndings && std::memchr(piece.data + start, '\n', limit - start)) return false;
+				if (end == std::string_view::npos) break;
+				const char last = end ? text[end - 1] : previous;
+				if (options.truncateTrailingWhitespace && (last == ' ' || last == '\t' || last == '\v' || last == '\f')) return false;
+				start = end + 1;
+				if (options.legacyLineEndings) {
+					// A split CRLF goes through the incremental normalizer.
+					if (start == text.size() || text[start] != '\n') return false;
+					++start;
+				}
+			}
+		}
+		previous = text.back();
+	}
+	return previous == '\n';
+}
+} // namespace
+
 bool MRFileEditor::resolveSaveOptionsForPath(const char *path, MRTextSaveOptions &options, std::size_t *optionsHash) const {
 	options = effectiveTextSaveOptionsForPath(path != nullptr ? path : "", optionsHash);
 	if (mForceBinarySave) options.binaryMode = true;
@@ -269,8 +307,27 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 			}
 			int sourceDescriptor = privilegedSave ? mrPrivilegedFileBrokerOpenReadOnly(targetPath, saveError) : ::open(outputTargetPath.c_str(), O_RDONLY | O_CLOEXEC);
 			bool copied = sourceDescriptor >= 0;
+#if defined(__APPLE__)
+			if (copied) copied = ::fcopyfile(sourceDescriptor, backupDescriptor, nullptr, COPYFILE_DATA) == 0;
+#else
 			char bytes[65536];
+#if defined(__linux__)
+			// Btrfs can share extents. Both descriptor offsets also advance on
+			// short copies, so the portable fallback starts at the right byte.
+			bool kernelCopy = true;
+#endif
 			while (copied) {
+#if defined(__linux__)
+				if (kernelCopy) {
+					const ssize_t n = ::copy_file_range(sourceDescriptor, nullptr, backupDescriptor, nullptr, 1u << 30, 0);
+					if (n > 0 || (n < 0 && errno == EINTR)) continue;
+					if (n < 0 && errno != EXDEV && errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL && errno != EPERM) {
+						copied = false;
+						break;
+					}
+					kernelCopy = false;
+				}
+#endif
 				ssize_t count = ::read(sourceDescriptor, bytes, sizeof(bytes));
 				if (count == 0) break;
 				if (count < 0) {
@@ -286,6 +343,7 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 					else { copied = false; break; }
 				}
 			}
+#endif
 			if (!copied) saveError = std::strerror(errno);
 			if (sourceDescriptor >= 0) ::close(sourceDescriptor);
 			if (copied && ::fsync(backupDescriptor) != 0) { saveError = std::strerror(errno); copied = false; }
@@ -301,16 +359,12 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 		return true;
 	};
 
-	if (saveOptions.binaryMode) {
-		for (std::size_t i = 0; i < pieceCount; ++i) {
-			mr::editor::PieceChunkView chunk = mBufferModel.document().pieceChunk(i);
-			if (!writeBytes(chunk.data, chunk.length)) return failWrite();
-		}
-		return finishWrite();
-	}
-	const std::size_t sourceBytes = mBufferModel.document().length();
 	const auto normalizeStartedAt = std::chrono::steady_clock::now();
-	const std::size_t flushThresholdBytes = static_cast<std::size_t>(256) * 1024;
+	const auto &document = mBufferModel.document();
+	const std::size_t sourceBytes = document.length();
+	constexpr std::size_t flushThresholdBytes = 256 * 1024;
+	const bool verbatim = saveOptions.binaryMode || canSaveTextVerbatim(document, saveOptions);
+	[[maybe_unused]] std::size_t position = 0;
 	MRTextSaveStreamState normalizeState;
 	std::string outputBuffer;
 	auto flushOutput = [&]() -> bool {
@@ -320,10 +374,32 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 		return written;
 	};
 
-	outputBuffer.reserve(flushThresholdBytes + 1024);
+	if (!verbatim || pieceCount > 1) outputBuffer.reserve(std::min(sourceBytes, flushThresholdBytes) + 1024);
 	for (std::size_t i = 0; i < pieceCount; ++i) {
-		mr::editor::PieceChunkView chunk = mBufferModel.document().pieceChunk(i);
+		const auto chunk = document.pieceChunk(i);
 		if (chunk.length == 0) continue;
+		if (verbatim) {
+			if (pieceCount > 1 && chunk.length < flushThresholdBytes) {
+				outputBuffer.append(chunk.data, chunk.length);
+				position += chunk.length;
+				if (outputBuffer.size() >= flushThresholdBytes && !flushOutput()) return failWrite();
+				continue;
+			}
+			if (!flushOutput()) return failWrite();
+			std::size_t offset = 0;
+#if defined(__linux__)
+			if (document.hasMappedOriginal() && chunk.length >= flushThresholdBytes && !privilegedSave) {
+				// Align the destination for filesystems that can share extents.
+				constexpr std::size_t alignment = 64 * 1024;
+				offset = (alignment - position % alignment) % alignment;
+				if (offset && !writeBytes(chunk.data, offset)) return failWrite();
+				offset += document.copyMappedPieceTo(outputDescriptor, i, offset);
+			}
+#endif
+			if (!writeBytes(chunk.data + offset, chunk.length - offset)) return failWrite();
+			position += chunk.length;
+			continue;
+		}
 		// A single mapped piece can span the entire file. Keep one stream
 		// state across slices, including a pending CR or trailing Ctrl-Z.
 		std::string_view remaining(chunk.data, chunk.length);
@@ -334,10 +410,10 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 			if (outputBuffer.size() >= flushThresholdBytes && !flushOutput()) return failWrite();
 		}
 	}
-	finalizeNormalizedTextSaveStream(saveOptions, normalizeState, outputBuffer);
+	if (!verbatim) finalizeNormalizedTextSaveStream(saveOptions, normalizeState, outputBuffer);
 	if (!flushOutput()) return failWrite();
 
-	noteSaveNormalizationThroughput(sourceBytes, static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - normalizeStartedAt).count()));
+	if (!saveOptions.binaryMode) noteSaveNormalizationThroughput(sourceBytes, static_cast<double>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - normalizeStartedAt).count()));
 	return finishWrite();
 }
 

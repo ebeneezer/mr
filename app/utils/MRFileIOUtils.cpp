@@ -12,10 +12,10 @@
 #include <fcntl.h>
 #include <fstream>
 #include <limits.h>
-#include <sstream>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <utility>
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
@@ -41,20 +41,57 @@ bool boundarySampleContainsNul(int fd, off_t offset, std::size_t length, std::ar
 	return count > 0 && std::memchr(buffer.data(), '\0', static_cast<std::size_t>(count)) != nullptr;
 }
 
-bool readTextFileWithOptionalError(const std::string &path, std::string &out, std::string *outError) {
-	std::ifstream file(path, std::ios::in | std::ios::binary);
-	if (!file.is_open()) {
-		if (outError != nullptr) *outError = "Could not open file: " + path;
+bool readFileBytes(const std::string &path, std::string &out, std::string &outError, const std::atomic_bool *cancelFlag, bool &cancelled) {
+	constexpr std::size_t kReadChunkSize = 64 * 1024;
+	std::array<char, kReadChunkSize> buffer;
+	struct stat st {};
+	int fd = -1;
+
+	// Ordinary reads publish the new value only on success. Cancellable
+	// scans reuse their caller's buffer and clear it on failure.
+	std::string staged;
+	std::string &data = cancelFlag ? out : staged;
+	data.clear();
+	cancelled = false;
+	if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+		cancelled = true;
+		outError.clear();
 		return false;
 	}
-	std::stringstream buffer;
-	buffer << file.rdbuf();
-	if (!file.good() && !file.eof()) {
-		if (outError != nullptr) *outError = "Error while reading file: " + path;
+	fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
+	if (fd < 0) {
+		outError = "Could not open file: " + path;
 		return false;
 	}
-	out = buffer.str();
-	if (outError != nullptr) outError->clear();
+	if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) data.reserve(static_cast<std::size_t>(st.st_size));
+	for (;;) {
+		ssize_t count = 0;
+
+		if (cancelFlag && cancelFlag->load(std::memory_order_acquire)) {
+			cancelled = true;
+			data.clear();
+			outError.clear();
+			::close(fd);
+			return false;
+		}
+		count = ::read(fd, buffer.data(), buffer.size());
+		if (count > 0) {
+			data.append(buffer.data(), static_cast<std::size_t>(count));
+			continue;
+		}
+		if (count == 0) break;
+		if (errno == EINTR) continue;
+		// The ordinary stream reader returned empty content for an opened
+		// directory. Cancellable search reads report it as an I/O error.
+		if (errno == EISDIR && !cancelFlag) break;
+		data.clear();
+		outError = "Error while reading file: " + path;
+		::close(fd);
+		return false;
+	}
+	::close(fd);
+	if (!cancelFlag) out = std::move(staged);
+	outError.clear();
 	return true;
 }
 
@@ -141,69 +178,40 @@ std::size_t trimmedTrailingWhitespaceLength(std::string_view text) noexcept {
 #endif
 }
 
-void appendOutputBytes(MRTextSaveStreamState &state, std::string &output, const char *data, std::size_t length) {
-	if (data == nullptr || length == 0) return;
-	output.append(data, length);
-	state.emittedAnyByte = true;
-	state.lastEmittedByte = static_cast<unsigned char>(data[length - 1]);
-}
-
-void appendOutputByte(MRTextSaveStreamState &state, std::string &output, char byte) {
-	output.push_back(byte);
-	state.emittedAnyByte = true;
-	state.lastEmittedByte = static_cast<unsigned char>(byte);
-}
-
-void appendExpandedTabs(std::string_view line, std::size_t tab, int tabSize, std::string &expanded) {
-	const std::size_t tabWidth = static_cast<std::size_t>(std::max(1, tabSize));
-	std::size_t start = 0;
-	expanded.clear();
-	expanded.reserve(line.size());
-	do {
-		expanded.append(line.data() + start, tab - start);
-		expanded.append(tabWidth - expanded.size() % tabWidth, ' ');
-		start = tab + 1;
-		tab = line.find('\t', start);
-	} while (tab != std::string_view::npos);
-	expanded.append(line.data() + start, line.size() - start);
-}
-
-void appendLineEnding(MRTextSaveStreamState &state, std::string &output, const MRTextSaveOptions &options, bool eofLine) {
-	if ((eofLine && options.eofCrLf) || options.legacyLineEndings) {
-		appendOutputByte(state, output, '\r');
-		appendOutputByte(state, output, '\n');
-		return;
+void appendLineBody(std::string_view text, bool complete, const MRTextSaveOptions &options, MRTextSaveStreamState &state, std::string &output) {
+	std::string_view trailing;
+	if (options.truncateTrailingWhitespace && !text.empty() && isTrimWhitespaceByte(static_cast<unsigned char>(text.back()))) {
+		const std::size_t keep = trimmedTrailingWhitespaceLength(text);
+		if (!complete) trailing = text.substr(keep);
+		text = text.substr(0, keep);
 	}
-	appendOutputByte(state, output, '\n');
-}
 
-void appendNormalizedLine(MRTextSaveStreamState &state, std::string &output, std::string_view line, const MRTextSaveOptions &options, bool eofLine) {
-	std::string_view normalizedLine = line;
-
-	if (!options.useTabs) {
-		const std::size_t tab = line.find('\t');
-		if (tab != std::string_view::npos) {
-			appendExpandedTabs(line, tab, options.tabSize, state.expandedScratch);
-			normalizedLine = state.expandedScratch;
+	auto append = [&](std::string_view bytes) {
+		if (!options.useTabs) {
+			const std::size_t width = static_cast<std::size_t>(std::max(1, options.tabSize));
+			for (std::size_t tab = bytes.find('\t'); tab != std::string_view::npos; tab = bytes.find('\t')) {
+				output.append(bytes.data(), tab);
+				state.column += tab;
+				const std::size_t spaces = width - state.column % width;
+				output.append(spaces, ' ');
+				state.column += spaces;
+				bytes.remove_prefix(tab + 1);
+			}
 		}
+		output.append(bytes);
+		state.column += bytes.size();
+	};
+	if (!text.empty()) {
+		if (!state.pendingWhitespace.empty()) {
+			append(state.pendingWhitespace);
+			state.pendingWhitespace.clear();
+		}
+		append(text);
 	}
-	if (options.truncateTrailingWhitespace && !normalizedLine.empty() && isTrimWhitespaceByte(static_cast<unsigned char>(normalizedLine.back()))) {
-		const std::size_t trimmed = trimmedTrailingWhitespaceLength(normalizedLine);
-		normalizedLine = normalizedLine.substr(0, trimmed);
-	}
-	appendOutputBytes(state, output, normalizedLine.data(), normalizedLine.size());
-	appendLineEnding(state, output, options, eofLine);
-}
-
-void emitParsedLine(MRTextSaveStreamState &state, std::string &output, const MRTextSaveOptions &options, bool eofLine) {
-	appendNormalizedLine(state, output, state.bufferedLine, options, eofLine);
-}
-
-void stageParsedLine(MRTextSaveStreamState &state, std::string &output, const MRTextSaveOptions &options) {
-	if (state.hasBufferedLine) emitParsedLine(state, output, options, false);
-	state.bufferedLine.swap(state.currentLine);
-	state.currentLine.clear();
-	state.hasBufferedLine = true;
+	if (complete) {
+		state.pendingWhitespace.clear();
+		state.column = 0;
+	} else if (!trailing.empty()) state.pendingWhitespace.append(trailing);
 }
 
 } // namespace
@@ -255,55 +263,17 @@ std::string currentExecutablePath() {
 #endif
 
 bool readTextFile(const std::string &path, std::string &out) {
-	return readTextFileWithOptionalError(path, out, nullptr);
+	std::string error;
+	return readTextFile(path, out, error);
 }
 
 bool readTextFile(const std::string &path, std::string &out, std::string &outError) {
-	return readTextFileWithOptionalError(path, out, &outError);
+	bool cancelled = false;
+	return readFileBytes(path, out, outError, nullptr, cancelled);
 }
 
 bool readTextFileCancellable(const std::string &path, std::string &out, std::string &outError, const std::atomic_bool &cancelFlag, bool &cancelled) {
-	constexpr std::size_t kReadChunkSize = 64 * 1024;
-	std::array<char, kReadChunkSize> buffer;
-	struct stat st {};
-	int fd = -1;
-
-	out.clear();
-	outError.clear();
-	cancelled = false;
-	if (cancelFlag.load(std::memory_order_acquire)) {
-		cancelled = true;
-		return false;
-	}
-	fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC);
-	if (fd < 0) {
-		outError = "Could not open file: " + path;
-		return false;
-	}
-	if (::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size > 0) out.reserve(static_cast<std::size_t>(st.st_size));
-	for (;;) {
-		ssize_t count = 0;
-
-		if (cancelFlag.load(std::memory_order_acquire)) {
-			cancelled = true;
-			out.clear();
-			::close(fd);
-			return false;
-		}
-		count = ::read(fd, buffer.data(), buffer.size());
-		if (count > 0) {
-			out.append(buffer.data(), static_cast<std::size_t>(count));
-			continue;
-		}
-		if (count == 0) break;
-		if (errno == EINTR) continue;
-		out.clear();
-		outError = "Error while reading file: " + path;
-		::close(fd);
-		return false;
-	}
-	::close(fd);
-	return true;
+	return readFileBytes(path, out, outError, &cancelFlag, cancelled);
 }
 
 bool writeTextFile(std::string_view path, std::string_view content) {
@@ -395,64 +365,69 @@ std::size_t hashTextSaveOptions(const MRTextSaveOptions &options) {
 void appendNormalizedTextSaveChunk(std::string_view chunk, const MRTextSaveOptions &options, MRTextSaveStreamState &state, std::string &output) {
 	if (chunk.empty()) return;
 	if (options.binaryMode) {
-		appendOutputBytes(state, output, chunk.data(), chunk.size());
+		output.append(chunk);
 		return;
 	}
 
-	// Only the final Ctrl-Z in the entire stream is an EOF marker.
-	if (state.deferredCtrlZ) {
-		if (state.pendingCarriageReturn) {
-			state.pendingCarriageReturn = false;
-			stageParsedLine(state, output, options);
-		}
-		state.currentLine.push_back(static_cast<char>(kCtrlZ));
+	// A CR already ended a line. Only its immediately following LF is redundant.
+	if (state.pendingCarriageReturn) {
+		if (!state.deferredCtrlZ && chunk.front() == '\n') chunk.remove_prefix(1);
+		state.pendingCarriageReturn = false;
+		if (chunk.empty()) return;
 	}
+	const bool literalCtrlZ = state.deferredCtrlZ;
 	state.deferredCtrlZ = static_cast<unsigned char>(chunk.back()) == kCtrlZ;
 	if (state.deferredCtrlZ) chunk.remove_suffix(1);
-	if (chunk.empty()) return;
+	if (!literalCtrlZ && chunk.empty()) return;
 
-	if (state.pendingCarriageReturn) {
-		state.pendingCarriageReturn = false;
-		stageParsedLine(state, output, options);
-		if (chunk.front() == '\n') chunk.remove_prefix(1);
+	const std::string_view ending = options.legacyLineEndings ? "\r\n" : "\n";
+	if (state.pendingLineEnding) {
+		output.append(ending);
+		state.pendingLineEnding = false;
 	}
+	if (literalCtrlZ) appendLineBody("\x1a", false, options, state, output);
 
-	// Bound each LF search by the next CR, so neither delimiter is rescanned.
-	while (!chunk.empty()) {
-		const std::size_t cr = chunk.find('\r');
-		const std::size_t end = cr == std::string_view::npos ? chunk.size() : cr;
-		std::size_t start = 0;
-		while (start < end) {
-			const void *lf = std::memchr(chunk.data() + start, '\n', end - start);
-			if (lf == nullptr) break;
-			const std::size_t offset = static_cast<const char *>(lf) - chunk.data();
-			state.currentLine.append(chunk.data() + start, offset - start);
-			stageParsedLine(state, output, options);
-			start = offset + 1;
+	// Keep runs of unchanged lines together. Only a noncanonical line or a
+	// piece boundary needs the tab, whitespace and end-of-stream state.
+	std::size_t start = 0;
+	std::size_t run = 0;
+	std::size_t cr = chunk.find('\r');
+	while (start < chunk.size()) {
+		const std::size_t limit = cr == std::string_view::npos ? chunk.size() : cr;
+		const void *lf = std::memchr(chunk.data() + start, '\n', limit - start);
+		const std::size_t end = lf == nullptr ? limit : static_cast<const char *>(lf) - chunk.data();
+		if (end == chunk.size()) break;
+		const bool pair = end == cr && end + 1 < chunk.size() && chunk[end + 1] == '\n';
+		const std::size_t next = end + (pair ? 2 : 1);
+		if (end == cr) cr = chunk.find('\r', next);
+		const std::string_view line = chunk.substr(start, end - start);
+		if (next < chunk.size() && (options.legacyLineEndings ? pair : lf != nullptr) &&
+		    state.column == 0 && state.pendingWhitespace.empty() &&
+		    (!options.truncateTrailingWhitespace || line.empty() || !isTrimWhitespaceByte(static_cast<unsigned char>(line.back()))) &&
+		    (options.useTabs || line.find('\t') == std::string_view::npos)) {
+			start = next;
+			continue;
 		}
-		if (start < end) state.currentLine.append(chunk.data() + start, end - start);
-		if (cr == std::string_view::npos) break;
-		chunk.remove_prefix(cr + 1);
-		if (chunk.empty()) {
-			state.pendingCarriageReturn = true;
-			break;
-		}
-		stageParsedLine(state, output, options);
-		if (chunk.front() == '\n') chunk.remove_prefix(1);
+		if (run < start) output.append(chunk.data() + run, start - run);
+		appendLineBody(line, true, options, state, output);
+		if (next == chunk.size()) {
+			state.pendingLineEnding = true;
+			state.pendingCarriageReturn = !pair && lf == nullptr;
+		} else output.append(ending);
+		start = run = next;
 	}
+	if (run < start) output.append(chunk.data() + run, start - run);
+	if (start < chunk.size()) appendLineBody(chunk.substr(start), false, options, state, output);
 }
 
 void finalizeNormalizedTextSaveStream(const MRTextSaveOptions &options, MRTextSaveStreamState &state, std::string &output) {
 	if (options.binaryMode) return;
-	if (state.pendingCarriageReturn) {
-		state.pendingCarriageReturn = false;
-		stageParsedLine(state, output, options);
-	}
-	if (state.deferredCtrlZ) state.deferredCtrlZ = false;
-	if (!state.currentLine.empty()) stageParsedLine(state, output, options);
-	if (!state.hasBufferedLine) state.hasBufferedLine = true;
-	if (state.hasBufferedLine) emitParsedLine(state, output, options, true);
-	if (options.eofCtrlZ && (!state.emittedAnyByte || state.lastEmittedByte != kCtrlZ)) appendOutputByte(state, output, static_cast<char>(kCtrlZ));
+	state.pendingWhitespace.clear();
+	state.column = 0;
+	state.pendingLineEnding = state.pendingCarriageReturn = state.deferredCtrlZ = false;
+	if (options.eofCrLf || options.legacyLineEndings) output.push_back('\r');
+	output.push_back('\n');
+	if (options.eofCtrlZ) output.push_back(static_cast<char>(kCtrlZ));
 }
 
 std::string normalizeTextForSave(std::string_view content, const MRTextSaveOptions &options) {

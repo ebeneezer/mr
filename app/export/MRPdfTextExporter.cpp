@@ -23,8 +23,8 @@ bool setError(std::string *errorMessage, const std::string &text) {
 	return false;
 }
 
-std::vector<std::string> splitLogicalPages(std::string_view text, std::string_view separator) {
-	std::vector<std::string> pages;
+std::vector<std::string_view> splitLogicalPages(std::string_view text, std::string_view separator) {
+	std::vector<std::string_view> pages;
 	std::size_t start = 0;
 
 	if (separator.empty()) {
@@ -40,28 +40,28 @@ std::vector<std::string> splitLogicalPages(std::string_view text, std::string_vi
 		pages.emplace_back(text.substr(start, pos - start));
 		start = pos + separator.size();
 		if (start == text.size()) {
-			pages.emplace_back(std::string());
+			pages.emplace_back();
 			break;
 		}
 	}
 	return pages;
 }
 
-std::vector<std::string> splitHardLines(std::string_view text) {
-	std::vector<std::string> lines;
+std::vector<std::string_view> splitHardLines(std::string_view text) {
+	std::vector<std::string_view> lines;
 	std::size_t start = 0;
 
 	while (start <= text.size()) {
 		const std::size_t pos = text.find('\n', start);
 		if (pos == std::string_view::npos) {
-			std::string line(text.substr(start));
-			if (!line.empty() && line.back() == '\r') line.pop_back();
-			lines.push_back(std::move(line));
+			std::string_view line(text.substr(start));
+			if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+			lines.push_back(line);
 			break;
 		}
-		std::string line(text.substr(start, pos - start));
-		if (!line.empty() && line.back() == '\r') line.pop_back();
-		lines.push_back(std::move(line));
+		std::string_view line(text.substr(start, pos - start));
+		if (!line.empty() && line.back() == '\r') line.remove_suffix(1);
+		lines.push_back(line);
 		start = pos + 1;
 		if (start == text.size()) {
 			lines.emplace_back();
@@ -71,8 +71,8 @@ std::vector<std::string> splitHardLines(std::string_view text) {
 	return lines;
 }
 
-std::vector<std::string> wrapVisualLines(PangoLayout *layout, std::string_view line) {
-	std::vector<std::string> wrapped;
+std::vector<std::string_view> wrapVisualLines(PangoLayout *layout, std::string_view line) {
+	std::vector<std::string_view> wrapped;
 	const GSList *node = nullptr;
 
 	if (layout == nullptr) return wrapped;
@@ -159,7 +159,7 @@ bool MRPdfTextExporter::exportText(const std::string &utf8Text, const Settings &
 	double footerHeight = 0.0;
 	double headerGap = 0.0;
 	double footerGap = 0.0;
-	std::vector<std::string> pages;
+	std::vector<std::string_view> pages;
 
 	if (!validateSettings(settings, errorMessage)) return false;
 	if (!g_utf8_validate(utf8Text.c_str(), static_cast<gssize>(utf8Text.size()), nullptr)) return setError(errorMessage, "Current window text is not valid UTF-8.");
@@ -238,7 +238,7 @@ bool MRPdfTextExporter::exportText(const std::string &utf8Text, const Settings &
 	if (pages.empty()) pages.emplace_back();
 
 	for (std::size_t pageIndex = 0; pageIndex < pages.size(); ++pageIndex) {
-		const std::string &pageText = pages[pageIndex];
+		const std::string_view pageText = pages[pageIndex];
 		auto renderPageFurniture = [&]() {
 			if (!settings.headerLine.empty()) {
 				pango_layout_set_text(renderLayout, settings.headerLine.c_str(), static_cast<int>(settings.headerLine.size()));
@@ -254,18 +254,21 @@ bool MRPdfTextExporter::exportText(const std::string &utf8Text, const Settings &
 
 		renderPageFurniture();
 		if (!pageText.empty()) {
-			const std::vector<std::string> hardLines = splitHardLines(pageText);
-			for (const std::string &hardLine : hardLines) {
-				const std::vector<std::string> visualLines = wrapVisualLines(wrapLayout, hardLine);
-				for (const std::string &visualLine : visualLines) {
+			const std::vector<std::string_view> hardLines = splitHardLines(pageText);
+			for (const std::string_view hardLine : hardLines) {
+				const std::vector<std::string_view> visualLines = wrapVisualLines(wrapLayout, hardLine);
+				for (const std::string_view visualLine : visualLines) {
 					const double lineHeight = visualLine.empty() ? baseLineHeight : layoutHeightForText(renderLayout, visualLine, baseLineHeight);
 					if (y + lineHeight > contentBottom && y > contentTop) {
 						cairo_show_page(cr);
 						renderPageFurniture();
+						// Measuring the line already prepared it for rendering.
+						// Page furniture can overwrite that layout at a page break.
+						if (!visualLine.empty() && (headerHeight || footerHeight))
+							pango_layout_set_text(renderLayout, visualLine.data(), static_cast<int>(visualLine.size()));
 						y = contentTop;
 					}
 					if (!visualLine.empty()) {
-						pango_layout_set_text(renderLayout, visualLine.c_str(), static_cast<int>(visualLine.size()));
 						cairo_move_to(cr, settings.leftMarginPoints, y);
 						pango_cairo_show_layout(cr, renderLayout);
 					}

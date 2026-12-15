@@ -165,6 +165,30 @@ std::string MappedFileSource::sliceText(TextSpan span) const {
 	return std::string(data() + bounded.start, bounded.length);
 }
 
+#if defined(__linux__)
+std::size_t MappedFileSource::copyRangeTo(int target, TextSpan span) const noexcept {
+	const TextSpan range = span.clamped(size());
+	off_t offset = static_cast<off_t>(range.start);
+	std::size_t copied = 0;
+	// Use the mapping's descriptor even if the pathname now names another file.
+	// An explicit source offset leaves readers of the same descriptor alone.
+	while (copied < range.length) {
+		const std::size_t count = std::min<std::size_t>(range.length - copied, 1u << 30);
+		const ssize_t n = ::copy_file_range(mState->fd, &offset, target, nullptr, count, 0);
+		if (n > 0) copied += static_cast<std::size_t>(n);
+		else if (n == 0 || errno != EINTR) break;
+	}
+	return copied;
+}
+
+std::size_t TextDocument::copyMappedPieceTo(int target, std::size_t index, std::size_t skip) const noexcept {
+	if (index >= pieceCount() || !mMappedOriginal.mapped()) return 0;
+	const Piece &piece = (*mPieces)[index];
+	if (piece.source != BufferKind::Original || skip >= piece.span.length) return 0;
+	return mMappedOriginal.copyRangeTo(target, TextSpan(piece.span.start + skip, piece.span.length - skip));
+}
+#endif
+
 void AppendBuffer::ensureUnique() {
 	if (!mText) {
 		mText = std::make_shared<std::string>();

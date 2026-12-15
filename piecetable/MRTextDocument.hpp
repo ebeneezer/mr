@@ -124,6 +124,9 @@ class MappedFileSource {
 	[[nodiscard]] const char *data() const noexcept;
 	[[nodiscard]] const std::string &path() const noexcept;
 	[[nodiscard]] std::string sliceText(TextSpan span) const;
+#if defined(__linux__)
+	[[nodiscard]] std::size_t copyRangeTo(int target, TextSpan span) const noexcept;
+#endif
 
  private:
 	struct State;
@@ -595,6 +598,9 @@ class TextDocument {
 	}
 
 	[[nodiscard]] PieceChunkView pieceChunk(std::size_t index) const noexcept;
+#if defined(__linux__)
+	[[nodiscard]] std::size_t copyMappedPieceTo(int target, std::size_t index, std::size_t skip) const noexcept;
+#endif
 
 	void setText(std::string_view text);
 	[[nodiscard]] CommitResult adoptReadOnlyProjectionText(const std::shared_ptr<const std::string> &text, std::size_t expectedDocumentId, std::size_t expectedVersion);
