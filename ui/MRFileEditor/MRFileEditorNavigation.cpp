@@ -1,6 +1,8 @@
 #include "MRFileEditor.hpp"
 
 #include <algorithm>
+#include <cstring>
+#include <glib.h>
 
 bool MRFileEditor::freeCursorMovementEnabled() const noexcept {
 	return mCursorBehaviour == MRCursorBehaviour::FreeMovement;
@@ -279,11 +281,6 @@ TRect MRFileEditor::visibleTextViewportBounds() const noexcept {
 	return TRect(viewport.textLeft, viewport.topInset, viewport.textRight, viewport.topInset + std::max(1, visibleTextRows()));
 }
 
-bool MRFileEditor::isWordByte(char ch) noexcept {
-	unsigned char uch = static_cast<unsigned char>(ch);
-	return std::isalnum(uch) != 0 || ch == '_';
-}
-
 namespace {
 // TVision needs at most four bytes to decode either side of the cursor.
 TStringView cursorBytes(const mr::editor::TextDocument &document, std::size_t start, std::size_t end, std::string &joined) {
@@ -396,48 +393,151 @@ std::size_t MRFileEditor::tabStopMoveOffset(std::size_t pos, bool forward) noexc
 	return charPtrOffset(lineStart, targetColumn - 1);
 }
 
-std::size_t MRFileEditor::prevWordOffset(std::size_t pos) noexcept {
-	const auto &document = mBufferModel.document();
+namespace {
+enum class WordPart { Separator, Base, Mark };
+
+struct WordCharacter {
+	WordPart part;
+	std::size_t start;
+	std::size_t end;
+};
+
+bool asciiWordByte(unsigned char byte) noexcept {
+	return (byte >= 'A' && byte <= 'Z') || (byte >= 'a' && byte <= 'z') || (byte >= '0' && byte <= '9') || byte == '_';
+}
+
+// Both directions classify the code point containing pos, even when its
+// first and last bytes belong to different pieces of the document.
+WordCharacter unicodeWordCharacter(const mr::editor::TextDocument &document, std::size_t index,
+                                   mr::editor::PieceChunkView piece, std::size_t local, std::size_t pos) noexcept {
+	std::size_t start = pos;
+	while ((piece.data[local] & 0xC0) == 0x80 && pos - start < 3) {
+		if (local == 0) {
+			if (index == 0) break;
+			piece = document.pieceChunk(--index);
+			local = piece.length;
+		}
+		--local;
+		--start;
+	}
+	const char *data = piece.data + local;
+	std::size_t count = std::min<std::size_t>(4, piece.length - local);
+	char joined[4];
+	if (count < sizeof(joined) && index + 1 < document.pieceCount()) {
+		std::memcpy(joined, data, count);
+		while (count < sizeof(joined) && ++index < document.pieceCount()) {
+			const auto next = document.pieceChunk(index);
+			const std::size_t take = std::min(sizeof(joined) - count, next.length);
+			std::memcpy(joined + count, next.data, take);
+			count += take;
+		}
+		data = joined;
+	}
+	const gunichar code = g_utf8_get_char_validated(data, count);
+	if (code > 0x10FFFF) return {WordPart::Separator, pos, pos + 1};
+	const std::size_t end = start + (g_utf8_next_char(data) - data);
+	if (end <= pos) return {WordPart::Separator, pos, pos + 1};
+	if (g_unichar_isalnum(code)) return {WordPart::Base, start, end};
+	return {g_unichar_ismark(code) ? WordPart::Mark : WordPart::Separator, start, end};
+}
+
+// A jump requires a word start. A selection may extend to the file edge.
+// Double-click only includes the word touching the cursor.
+enum class WordTarget { Jump, Extend, Adjacent };
+
+std::size_t wordStartLeft(const mr::editor::TextDocument &document, std::size_t pos, WordTarget target) noexcept {
 	std::size_t end = document.length();
 	pos = std::min(pos, end);
+	const std::size_t initial = pos;
+	std::size_t wordStart = pos;
 	std::size_t i = document.pieceCount();
 	if (pos < end / 2 && i > 1) {
 		end = 0;
 		i = 0;
 		while (end < pos) end += document.pieceChunk(i++).length;
 	}
-	bool inWord = false;
 	for (; i > 0 && pos > 0; --i) {
 		const auto piece = document.pieceChunk(i - 1);
 		end -= piece.length;
-		if (pos <= end) continue;
-		std::size_t local = pos - end;
-		while (local > 0) {
-			if (isWordByte(piece.data[local - 1])) inWord = true;
-			else if (inWord) return end + local;
-			--local;
+		while (pos > end) {
+			const unsigned char byte = piece.data[pos - end - 1];
+			if (byte < 128) {
+				--pos;
+				if (asciiWordByte(byte)) wordStart = pos;
+				else if (wordStart != initial || target == WordTarget::Adjacent) return wordStart;
+				continue;
+			}
+			const auto ch = unicodeWordCharacter(document, i - 1, piece, pos - end - 1, pos - 1);
+			pos = ch.start;
+			if (ch.part == WordPart::Base) wordStart = pos;
+			else if (ch.part == WordPart::Separator && (wordStart != initial || target == WordTarget::Adjacent)) return wordStart;
 		}
-		pos = end;
 	}
-	return 0;
+	return wordStart == initial && target == WordTarget::Extend ? 0 : wordStart;
 }
 
-std::size_t MRFileEditor::nextWordOffset(std::size_t pos) noexcept {
-	const auto &document = mBufferModel.document();
+std::size_t wordBoundaryRight(const mr::editor::TextDocument &document, std::size_t pos, WordTarget target) noexcept {
 	if (pos >= document.length()) return document.length();
+	const std::size_t initial = pos;
 	std::size_t start = 0;
 	bool inGap = false;
 	for (std::size_t i = 0; i < document.pieceCount(); ++i) {
 		const auto piece = document.pieceChunk(i);
-		std::size_t local = pos > start ? pos - start : 0;
-		while (local < piece.length) {
-			if (!isWordByte(piece.data[local])) inGap = true;
-			else if (inGap) return start + local;
-			++local;
+		const std::size_t end = start + piece.length;
+		while (pos < end) {
+			const unsigned char byte = piece.data[pos - start];
+			if (byte < 128) {
+				if (!asciiWordByte(byte)) {
+					if (target == WordTarget::Adjacent) return pos;
+					inGap = true;
+				} else if (inGap) return pos;
+				++pos;
+				continue;
+			}
+			const auto ch = unicodeWordCharacter(document, i, piece, pos - start, pos);
+			if (ch.part == WordPart::Separator) {
+				if (target == WordTarget::Adjacent) return ch.start;
+				inGap = true;
+			} else if (ch.part == WordPart::Mark && pos == initial) {
+				// A macro can start on a mark belonging to a separator.
+				inGap = wordStartLeft(document, ch.start, WordTarget::Adjacent) == ch.start;
+			} else if (inGap && ch.part == WordPart::Base) return ch.start;
+			pos = ch.end;
 		}
-		start += piece.length;
+		start = end;
 	}
-	return document.length();
+	return target == WordTarget::Jump ? initial : document.length();
+}
+} // namespace
+
+std::size_t MRFileEditor::prevWordOffset(const mr::editor::TextDocument &document, std::size_t pos) noexcept {
+	return wordStartLeft(document, pos, WordTarget::Jump);
+}
+
+std::size_t MRFileEditor::nextWordOffset(const mr::editor::TextDocument &document, std::size_t pos) noexcept {
+	return wordBoundaryRight(document, pos, WordTarget::Jump);
+}
+
+std::size_t MRFileEditor::prevWordOffset(std::size_t pos, bool extend) noexcept {
+	return wordStartLeft(mBufferModel.document(), pos, extend ? WordTarget::Extend : WordTarget::Jump);
+}
+
+std::size_t MRFileEditor::nextWordOffset(std::size_t pos, bool extend) noexcept {
+	return wordBoundaryRight(mBufferModel.document(), pos, extend ? WordTarget::Extend : WordTarget::Jump);
+}
+
+bool MRFileEditor::currentWordRange(std::size_t &start, std::size_t &end) const noexcept {
+	const auto &document = mBufferModel.document();
+	const std::size_t cursor = cursorOffset();
+	const std::size_t probe = cursor < document.length() ? cursor + 1 : cursor;
+	start = wordStartLeft(document, probe, WordTarget::Adjacent);
+	if (start == probe) {
+		if (cursor == 0 || cursor == probe) return false;
+		start = wordStartLeft(document, cursor, WordTarget::Adjacent);
+		if (start == cursor) return false;
+	}
+	end = wordBoundaryRight(document, start, WordTarget::Adjacent);
+	return start < end;
 }
 
 std::size_t MRFileEditor::charPtrOffset(std::size_t start, int pos) noexcept {

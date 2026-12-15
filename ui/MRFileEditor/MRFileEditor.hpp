@@ -235,9 +235,14 @@ class MRFileEditor : public TScroller {
 
 		std::size_t tabStopMoveOffset(std::size_t pos, bool forward) noexcept;
 
-		std::size_t prevWordOffset(std::size_t pos) noexcept;
+		static std::size_t prevWordOffset(const mr::editor::TextDocument &document, std::size_t pos) noexcept;
+		static std::size_t nextWordOffset(const mr::editor::TextDocument &document, std::size_t pos) noexcept;
 
-		std::size_t nextWordOffset(std::size_t pos) noexcept;
+		std::size_t prevWordOffset(std::size_t pos, bool extend = false) noexcept;
+
+		std::size_t nextWordOffset(std::size_t pos, bool extend = false) noexcept;
+
+		bool currentWordRange(std::size_t &start, std::size_t &end) const noexcept;
 
 		std::size_t charPtrOffset(std::size_t start, int pos) noexcept;
 
@@ -502,8 +507,6 @@ class MRFileEditor : public TScroller {
 	virtual Boolean valid(ushort command) override;
 
   private:
-	static bool isWordByte(char ch) noexcept;
-
 	static bool hasShiftModifier(ushort mods) noexcept;
 
 	bool drawLineDrawingCursorMotion(ushort key);

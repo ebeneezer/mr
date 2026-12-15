@@ -51,32 +51,6 @@ bool MREditWindow::deleteBlockForEditorInput(bool backward) {
 	return false;
 }
 
-bool MREditWindow::doubleClickWordByte(char ch) noexcept {
-	const unsigned char uch = static_cast<unsigned char>(ch);
-	return std::isalnum(uch) != 0 || ch == '_';
-}
-
-bool MREditWindow::currentWordRange(std::size_t &start, std::size_t &end) const {
-	if (editor == nullptr || editor->bufferLength() == 0) return false;
-
-	const std::size_t length = editor->bufferLength();
-	std::size_t probe = std::min(editor->cursorOffset(), length);
-
-	if (probe < length && doubleClickWordByte(editor->charAtOffset(probe))) {
-	} else if (probe > 0 && doubleClickWordByte(editor->charAtOffset(probe - 1)))
-		--probe;
-	else
-		return false;
-
-	start = probe;
-	while (start > 0 && doubleClickWordByte(editor->charAtOffset(start - 1)))
-		--start;
-	end = probe + 1;
-	while (end < length && doubleClickWordByte(editor->charAtOffset(end)))
-		++end;
-	return start < end;
-}
-
 std::size_t MREditWindow::lineBlockEndForStart(std::size_t lineStart) const {
 	if (editor == nullptr) return 0;
 	const std::size_t length = editor->bufferLength();
@@ -145,7 +119,7 @@ bool MREditWindow::handleEditorDoubleClickBlockExpansion() {
 
 	std::size_t wordStart = 0;
 	std::size_t wordEnd = 0;
-	if (!currentWordRange(wordStart, wordEnd)) return false;
+	if (!editor->currentWordRange(wordStart, wordEnd)) return false;
 
 	const std::size_t lineStart = editor->lineStartOffset(editor->cursorOffset());
 	const std::size_t lineRangeEnd = lineBlockEndForStart(lineStart);

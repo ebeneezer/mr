@@ -63,6 +63,25 @@ bool checkColumnNavigation() {
 		const int tabEnd = editor.charColumn(9, 22);
 		if (tabEnd <= 9 || editor.charPtrOffset(9, tabEnd - 1) != 21 || editor.charPtrOffset(9, tabEnd) != 22) return false;
 	}
+	const std::string first = "Größe", second = "Cafe\u0301ine", last = "漢字";
+	const std::string words = "  " + first + "\r\n" + second + "🙂" + last;
+	const std::size_t middle = words.find(second);
+	const std::size_t finalStart = words.find(last);
+	for (int pass = 0; pass < 2; ++pass) {
+		if (pass == 0) document.setText(words);
+		else {
+			// Every byte comes from a separate, non-contiguous add-buffer piece.
+			document.setText("");
+			for (std::size_t i = words.size(); i > 0; --i) document.insert(0, std::string_view(words).substr(i - 1, 1));
+		}
+		if (editor.nextWordOffset(2) != middle || editor.prevWordOffset(middle) != 2 ||
+		    editor.nextWordOffset(middle) != finalStart || editor.prevWordOffset(finalStart) != middle) return false;
+		if (editor.prevWordOffset(2) != 2 || editor.nextWordOffset(finalStart) != finalStart ||
+		    editor.prevWordOffset(2, true) != 0 || editor.nextWordOffset(finalStart, true) != words.size()) return false;
+		editor.setCursorOffset(words.find("ß"));
+		std::size_t start, end;
+		if (!editor.currentWordRange(start, end) || start != 2 || end != 2 + first.size()) return false;
+	}
 	return true;
 }
 

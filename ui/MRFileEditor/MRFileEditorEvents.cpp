@@ -391,10 +391,10 @@ void MRFileEditor::handleKeyDown(TEvent &event) {
 			moveCursor(bufferLength(), false, false);
 			break;
 		case kbCtrlLeft:
-			moveCursor(prevWordOffset(cursorOffset()), extend, false);
+			moveCursor(prevWordOffset(cursorOffset(), extend), extend, false);
 			break;
 		case kbCtrlRight:
-			moveCursor(nextWordOffset(cursorOffset()), extend, false);
+			moveCursor(nextWordOffset(cursorOffset(), extend), extend, false);
 			break;
 		case kbEnter:
 			if (!mReadOnly) newLineWithPreferredIndent();
@@ -562,10 +562,10 @@ void MRFileEditor::handleCommand(TEvent &event) {
 			}
 			break;
 		case cmDelWord:
-			if (!mReadOnly) replaceRangeAndSelect(static_cast<uint>(cursorOffset()), static_cast<uint>(nextWordOffset(cursorOffset())), "", 0);
+			if (!mReadOnly) replaceRangeAndSelect(cursorOffset(), nextWordOffset(cursorOffset(), true), "", 0);
 			break;
 		case cmDelWordLeft:
-			if (!mReadOnly) replaceRangeAndSelect(static_cast<uint>(prevWordOffset(cursorOffset())), static_cast<uint>(cursorOffset()), "", 0);
+			if (!mReadOnly) replaceRangeAndSelect(prevWordOffset(cursorOffset(), true), cursorOffset(), "", 0);
 			break;
 		case cmDelStart:
 			if (!mReadOnly) replaceRangeAndSelect(static_cast<uint>(lineStartOffset(cursorOffset())), static_cast<uint>(cursorOffset()), "", 0);

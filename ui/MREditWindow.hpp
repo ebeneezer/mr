@@ -1692,7 +1692,7 @@ class MREditWindow : public TWindow, public MRDesktopWindow {
 	bool markWordRight() {
 		if (editor == nullptr) return false;
 		beginStreamBlock();
-		editor->setCursorOffset(editor->nextWordOffset(editor->cursorOffset()));
+		editor->setCursorOffset(editor->nextWordOffset(editor->cursorOffset(), true));
 		endBlock();
 		return true;
 	}
@@ -1720,8 +1720,6 @@ class MREditWindow : public TWindow, public MRDesktopWindow {
 			}
 		}
 
-	static bool doubleClickWordByte(char ch) noexcept;
-	bool currentWordRange(std::size_t &start, std::size_t &end) const;
 	std::size_t lineBlockEndForStart(std::size_t lineStart) const;
 	std::size_t lineBlockCursorEndForStart(std::size_t lineStart) const;
 	std::size_t wholeFileLineBlockCursorEnd() const;

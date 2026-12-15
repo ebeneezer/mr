@@ -1,5 +1,7 @@
 # Phase 21 — Cursor navigation and horizontal scrolling
 
+The initial phase 21 results below refer to `a214645`. See the [UTF-8 word correction](#utf-8-word-correction) for the subsequent change.
+
 The original is `astra-63-test` (`80aa105`). Phase 20 is `149f37b`. Each host ran native builds with the same settings and input across versions. All times below are median milliseconds from six trials after a separate warm-up. Each of the six execution orders appears once. Ratios divide the earlier median by the phase 21 median.
 
 ## Time from keypress to terminal output
@@ -84,3 +86,25 @@ On each host the three builds produced matching cumulative checksums for 42,000 
 - Native builds, the cursor and column probes and the MRMac v1 suite passed on Apple M1 and Intel N150. Apple Clang 21 linked 12 libraries built for macOS 26 against a macOS 15 target, with 12 warnings for the editor and 24 across the suite links. A separate macro probe also reported a duplicate TVision library. CachyOS Clang 23 emitted no compiler or linker warnings. The optional PulseAudio build signal could not connect.
 
 These checks cover the listed cases. The timing distributions in the two CSV files include every measured trial of the final comparison.
+
+## UTF-8 word correction
+
+With `Größe Test`, Ctrl+Right from the first column stopped on `ß` on the M1 and `e` on the N150. Both the original and `a214645` classified individual UTF-8 bytes using the C locale functions. Forward word deletion left part of the word behind. The preceding comparisons against the original could not detect this shared defect.
+
+The editor and background macros now use the same word boundaries in the original and add buffers. Letters, numbers and underscores form words. Combining marks follow their base. The scanner uses GLib, already linked through Pango, to classify complete non-ASCII code points. Invalid bytes separate words. This is editor word navigation without language-specific dictionary segmentation.
+
+- Ctrl+Right lands on `T` in column 7. Ctrl+Left returns to `G` in column 1. If no destination word exists the cursor stays put. Selection and deletion can still extend to the file boundary.
+- A double-click on `ß` selected exactly `Größe`. Repeated double-clicks selected the line, paragraph and document in both native terminals with LF, CRLF and CR.
+- Each host checked 63,040 byte positions against known word starts in contiguous, add-only and two mixed layouts. Another 76 cases checked keys, selection, deletion, undo, macro movement and double-click expansion. Both sets passed again under ASan and UBSan.
+- A staged macro ran WORD_RIGHT, WORD_LEFT and WORD_RIGHT before inserting text. The insertion appeared immediately before `Test` on adoption. All 55 messages arrived in order on success and none on conflict.
+
+The [ASCII control samples](benchmark-word-navigation.csv) compare `a214645` with the correction. Each series used two warm-up pairs and 12 measured pairs per batch in alternating order. The first series overlapped terminal checks. The table reports the isolated repeat. Times are median milliseconds per batch as defined above. Positive changes mean higher elapsed time. The comparison uses operations with identical results in both versions.
+
+| Host | Batch | Initial phase 21 | Corrected | Time change |
+| --- | --- | ---: | ---: | ---: |
+| M1 | words | 1.94094 | 1.99042 | +2.5% |
+| M1 | pieces | 0.09617 | 0.09808 | +2.0% |
+| M1 | front | 0.86765 | 0.92852 | +7.0% |
+| N150 | words | 5.35737 | 2.02745 | -62.2% |
+| N150 | pieces | 0.25698 | 0.10629 | -58.6% |
+| N150 | front | 2.29207 | 0.92116 | -59.8% |

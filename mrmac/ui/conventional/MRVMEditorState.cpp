@@ -437,37 +437,14 @@ std::size_t backgroundLineMoveOffset(std::size_t offset, int delta) {
 	return backgroundCharPtrOffset(targetLineStart, visualColumn);
 }
 
-static bool backgroundWordChar(char c) noexcept {
-	unsigned char uc = static_cast<unsigned char>(c);
-	return std::isalnum(uc) != 0 || c == '_';
-}
-
 std::size_t backgroundPrevWordOffset(std::size_t offset) {
-	BackgroundEditSession *session = currentBackgroundEditSession();
-	std::size_t pos;
-
-	if (session == nullptr) return 0;
-	pos = session->document.clampOffset(offset);
-	while (pos > 0 && !backgroundWordChar(session->document.charAt(pos - 1)))
-		--pos;
-	while (pos > 0 && backgroundWordChar(session->document.charAt(pos - 1)))
-		--pos;
-	return pos;
+	const BackgroundEditSession *session = currentBackgroundEditSession();
+	return session ? MRFileEditor::prevWordOffset(session->document, offset) : 0;
 }
 
 std::size_t backgroundNextWordOffset(std::size_t offset) {
-	BackgroundEditSession *session = currentBackgroundEditSession();
-	std::size_t pos;
-	std::size_t len;
-
-	if (session == nullptr) return 0;
-	pos = session->document.clampOffset(offset);
-	len = session->document.length();
-	while (pos < len && backgroundWordChar(session->document.charAt(pos)))
-		++pos;
-	while (pos < len && !backgroundWordChar(session->document.charAt(pos)))
-		++pos;
-	return pos;
+	const BackgroundEditSession *session = currentBackgroundEditSession();
+	return session ? MRFileEditor::nextWordOffset(session->document, offset) : 0;
 }
 
 Value currentEditorCharValue() {
