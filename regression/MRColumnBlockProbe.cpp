@@ -41,6 +41,31 @@ bool checkColumnEdits(const std::string &eol) {
 	return window.moveBlock() && editor.snapshotText() == prefix + "123!abcde" + tail && checkRectangle(window, 2, 3, 5, 5);
 }
 
+bool checkColumnNavigation() {
+	MREditWindow window(TRect(0, 0, 80, 25), "Navigation", 1);
+	MRFileEditor &editor = *window.getEditor();
+	auto &document = editor.bufferModel().document();
+	const std::string text = "abc_def\r\n1234567äe\u0301\txyz";
+	document.setText(text);
+	for (int pass = 0; pass < 2; ++pass) {
+		if (pass == 1) {
+			// Split a word, CRLF and both UTF-8 sequences across pieces.
+			for (std::size_t pos : {3, 8, 17, 20}) {
+				document.replace({pos, pos + 1}, "?");
+				document.replace({pos, pos + 1}, text.substr(pos, 1));
+			}
+		}
+		if (editor.nextWordOffset(0) != 9 || editor.prevWordOffset(9) != 0 ||
+		    editor.nextCharOffset(7) != 9 || editor.prevCharOffset(9) != 7 ||
+		    editor.nextCharOffset(16) != 18 || editor.prevCharOffset(18) != 16) return false;
+		// A byte inside ä stays at its left edge. The accent follows e.
+		if (editor.charColumn(9, 17) != 7 || editor.charPtrOffset(9, 9) != 21) return false;
+		const int tabEnd = editor.charColumn(9, 22);
+		if (tabEnd <= 9 || editor.charPtrOffset(9, tabEnd - 1) != 21 || editor.charPtrOffset(9, tabEnd) != 22) return false;
+	}
+	return true;
+}
+
 bool checkUnicodeTransfer() {
 	MREditWindow source(TRect(0, 0, 80, 25), "Source", 1);
 	MREditWindow target(TRect(0, 0, 80, 25), "Target", 2);
@@ -142,6 +167,10 @@ int main() {
 	if (!std::setlocale(LC_CTYPE, "") || wcwidth(L'\u0301') != 0) {
 		std::cerr << "Run this probe in a UTF-8 locale with zero-width combining marks.\n";
 		return 2;
+	}
+	if (!checkColumnNavigation()) {
+		std::cerr << "Navigation across a column or piece boundary changed.\n";
+		return 1;
 	}
 	if (!checkColumnEdits("\n") || !checkColumnEdits("\r\n") || !checkUnicodeTransfer() || !checkJoinedLineBreak()) {
 		std::cerr << "Column transfer or its refreshed rectangle changed.\n";

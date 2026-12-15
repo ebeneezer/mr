@@ -913,6 +913,8 @@ class MRFileEditor : public TScroller {
 	// when the viewport has viewportWidth columns and the minimap has cellCount cells.
 	static bool nextDisplayChar(TStringView text, std::size_t &index, std::size_t &width, int visualColumn, const MREditSetupSettings &settings) noexcept;
 
+	std::size_t scanDocumentLine(std::size_t start, std::size_t end, int columnLimit, int &visual) const noexcept;
+	std::size_t scanLinePrefix(TStringView text, std::size_t byteLimit, int columnLimit, int &visual, std::size_t nextPiece = 0) const noexcept;
 	static int displayWidthForText(TStringView text, const MREditSetupSettings &settings) noexcept;
 
 	static void writeChunk(std::ofstream &out, const char *data, std::size_t length);

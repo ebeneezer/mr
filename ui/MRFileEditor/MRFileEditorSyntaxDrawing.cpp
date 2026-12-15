@@ -212,6 +212,7 @@ std::size_t MRFileEditor::formatSyntaxLine(const DrawColors &colors, TDrawBuffer
 	LineMarkerCursor errorWatch(mDebuggerWatchpointErrorRanges, lineStart);
 	LineMarkerCursor changedVariable(mDebuggerVariableChangedRanges, lineStart);
 	std::size_t runIndex = 0;
+	if (hScroll > 0) bytePos = scanLinePrefix(line, line.size(), hScroll, visual);
 	while (bytePos < line.size() && x < width) {
 		std::size_t next = bytePos;
 		std::size_t charWidth = 0;

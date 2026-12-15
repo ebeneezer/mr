@@ -352,24 +352,71 @@ bool MRFileEditor::nextDisplayChar(TStringView text, std::size_t &index, std::si
 	return TText::next(text, index, width);
 }
 
+namespace {
+std::size_t asciiRunEnd(TStringView text, std::size_t index, std::size_t end) noexcept {
+	// Stop at a high bit or a byte below 14 (includes tab, LF and CR).
+	// The scalar tail distinguishes the other control bytes.
+	constexpr std::uint64_t lowBits = 0x0101010101010101ULL;
+	constexpr std::uint64_t highBits = 0x8080808080808080ULL;
+	while (end - index >= sizeof(std::uint64_t)) {
+		std::uint64_t bytes;
+		std::memcpy(&bytes, text.data() + index, sizeof(bytes));
+		if (((bytes | (bytes - 14 * lowBits)) & highBits) != 0) break;
+		index += sizeof(bytes);
+	}
+	while (index < end) {
+		const unsigned char ch = text[index];
+		if (ch >= 128 || ch == '\t' || ch == '\r' || ch == '\n') break;
+		++index;
+	}
+	return index;
+}
+} // namespace
+
+std::size_t MRFileEditor::scanLinePrefix(TStringView text, std::size_t byteLimit, int columnLimit, int &visual, std::size_t nextPiece) const noexcept {
+	std::size_t index = 0;
+	const std::size_t end = std::min(byteLimit, text.size());
+	const MREditSetupSettings &settings = effectiveEditSetupSettings();
+	while (index < end) {
+		const std::size_t available = std::min(end - index, static_cast<std::size_t>(columnLimit - visual));
+		const std::size_t next = asciiRunEnd(text, index, index + available);
+		visual += static_cast<int>(next - index);
+		index = next;
+		if (index == end || text[index] == '\r' || text[index] == '\n') break;
+
+		// Zero-width marks still belong to the preceding column at the limit.
+		std::size_t after = index;
+		std::size_t width = 0;
+		if (nextPiece && text.size() - index < 4 && static_cast<unsigned char>(text[index]) >= 0xC2) {
+			// Only the final three bytes can start a split UTF-8 character.
+			char bytes[4];
+			std::size_t count = text.size() - index;
+			std::memcpy(bytes, text.data() + index, count);
+			const auto &document = mBufferModel.document();
+			for (std::size_t i = nextPiece; count < sizeof(bytes) && i < document.pieceCount(); ++i) {
+				const auto piece = document.pieceChunk(i);
+				const std::size_t take = std::min(sizeof(bytes) - count, piece.length);
+				if (take) std::memcpy(bytes + count, piece.data, take);
+				count += take;
+			}
+			std::size_t step = 0;
+			if (!TText::next(TStringView(bytes, count), step, width)) break;
+			after += step;
+		} else if (!nextDisplayChar(text, after, width, visual, settings)) break;
+		if (after > byteLimit || width > static_cast<std::size_t>(columnLimit - visual)) break;
+		visual += static_cast<int>(width);
+		index = after;
+	}
+	return index;
+}
+
 int MRFileEditor::displayWidthForText(TStringView text, const MREditSetupSettings &settings) noexcept {
 	std::size_t index = 0;
 	int visual = 0;
 
 	while (index < text.size()) {
-		// TVision assigns one column to every ASCII byte except our tab stops.
-		// XOR makes tabs zero bytes, so a single zero-byte test finds any tab.
-		constexpr std::uint64_t lowBits = 0x0101010101010101ULL;
-		constexpr std::uint64_t highBits = 0x8080808080808080ULL;
 		const std::size_t start = index;
-		while (text.size() - index >= sizeof(std::uint64_t)) {
-			std::uint64_t bytes;
-			std::memcpy(&bytes, text.data() + index, sizeof(bytes));
-			const std::uint64_t tabs = bytes ^ ('\t' * lowBits);
-			if (((bytes | ((tabs - lowBits) & ~tabs)) & highBits) != 0) break;
-			index += sizeof(bytes);
-		}
-		while (index < text.size() && static_cast<unsigned char>(text[index]) < 128 && text[index] != '\t') ++index;
+		index = asciiRunEnd(text, index, text.size());
 		visual += static_cast<int>(index - start);
 		if (index == text.size()) break;
 		std::size_t next = index;

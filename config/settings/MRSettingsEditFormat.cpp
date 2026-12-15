@@ -221,14 +221,15 @@ bool translateEditFormatLine(const std::string &value, int tabSize, int leftMarg
 }
 
 int nextResolvedEditFormatTabStopColumn(const std::string &value, int tabSize, int leftMargin, int rightMargin, int column) {
+	const int safeColumn = std::max(1, column);
+	// A valid ruler ends at R. Empty, legacy and invalid rulers use the
+	// default right margin, which can extend beyond the supplied string.
+	if (static_cast<std::size_t>(safeColumn) >= value.size() && safeColumn >= clampEditFormatRightMargin(rightMargin)) return safeColumn;
 	int resolvedLeftMargin = 1;
 	int resolvedRightMargin = 1;
 	const std::string normalized = resolvedEditFormatLineValue(value, tabSize, leftMargin, rightMargin, resolvedLeftMargin, resolvedRightMargin);
-	const int safeColumn = std::max(1, column);
-
-	for (int i = safeColumn; i < static_cast<int>(normalized.size()); ++i)
-		if (normalized[static_cast<std::size_t>(i)] == '|') return i + 1;
-	return safeColumn;
+	const std::size_t stop = normalized.find('|', static_cast<std::size_t>(safeColumn));
+	return stop == std::string::npos ? safeColumn : static_cast<int>(stop + 1);
 }
 
 int prevResolvedEditFormatTabStopColumn(const std::string &value, int tabSize, int leftMargin, int rightMargin, int column) {

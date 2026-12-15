@@ -11,7 +11,7 @@ bool MRFileEditor::freeCursorVirtualMovementAllowed() const noexcept {
 }
 
 int MRFileEditor::actualCursorVisualColumn(std::size_t offset) const noexcept {
-	return charColumn(mBufferModel.lineStart(offset), offset);
+	return charColumn(offset, offset);
 }
 
 int MRFileEditor::displayedCursorColumn() const noexcept {
@@ -124,24 +124,29 @@ std::string MRFileEditor::lineTextAtOffset(std::size_t pos) const {
 	return mBufferModel.lineText(pos);
 }
 
-int MRFileEditor::charColumn(std::size_t start, std::size_t pos) const noexcept {
-	std::size_t lineStart = mBufferModel.lineStart(start);
-	std::string lineText = mBufferModel.lineText(lineStart);
-	TStringView line(lineText.data(), lineText.size());
-	const MREditSetupSettings settings = effectiveEditSetupSettings();
-	std::size_t p = 0;
-	std::size_t end = std::min(pos, mBufferModel.length()) - lineStart;
-	int visual = 0;
-
-	end = std::min(end, line.size());
-	while (p < end) {
-		std::size_t next = p;
-		std::size_t width = 0;
-		if (!nextDisplayChar(line, next, width, visual, settings)) break;
-		if (next > end) break;
-		visual += static_cast<int>(width);
-		p = next;
+std::size_t MRFileEditor::scanDocumentLine(std::size_t start, std::size_t end, int columnLimit, int &visual) const noexcept {
+	const auto &document = mBufferModel.document();
+	const std::size_t count = document.pieceCount();
+	std::size_t pos = start;
+	std::size_t base = 0;
+	for (std::size_t i = 0; i < count && pos < end; ++i) {
+		const auto piece = document.pieceChunk(i);
+		// A UTF-8 character can end in a later piece. Skip its consumed bytes.
+		const std::size_t local = pos - base;
+		base += piece.length;
+		if (local >= piece.length) continue;
+		const TStringView text(piece.data + local, piece.length - local);
+		pos += scanLinePrefix(text, end - pos, columnLimit, visual, i + 1 < count ? i + 1 : 0);
+		if (pos < base) break;
 	}
+	return pos;
+}
+
+int MRFileEditor::charColumn(std::size_t start, std::size_t pos) const noexcept {
+	const std::size_t lineStart = mBufferModel.lineStart(start);
+	const std::size_t end = pos < lineStart ? mBufferModel.length() : std::min(pos, mBufferModel.length());
+	int visual = 0;
+	scanDocumentLine(lineStart, end, INT_MAX, visual);
 	return visual;
 }
 
@@ -279,38 +284,41 @@ bool MRFileEditor::isWordByte(char ch) noexcept {
 	return std::isalnum(uch) != 0 || ch == '_';
 }
 
-std::size_t MRFileEditor::nextCharOffset(std::size_t pos) noexcept {
-	std::size_t len = mBufferModel.length();
-	char bytes[4];
-	std::size_t count = 0;
+namespace {
+// TVision needs at most four bytes to decode either side of the cursor.
+TStringView cursorBytes(const mr::editor::TextDocument &document, std::size_t start, std::size_t end, std::string &joined) {
+	const auto first = document.pieceChunk(0);
+	if (end <= first.length) return TStringView(first.data + start, end - start);
+	joined = document.rangeText({start, end});
+	return TStringView(joined.data(), joined.size());
+}
+} // namespace
 
-	if (pos >= len) return len;
-	if (mBufferModel.charAt(pos) == '\r' && pos + 1 < len && mBufferModel.charAt(pos + 1) == '\n') return std::min(len, pos + 2);
-	for (; count < sizeof(bytes) && pos + count < len; ++count)
-		bytes[count] = mBufferModel.charAt(pos + count);
-	std::size_t step = TText::next(TStringView(bytes, count));
-	return std::min(len, pos + std::max<std::size_t>(step, 1));
+std::size_t MRFileEditor::nextCharOffset(std::size_t pos) noexcept {
+	const auto &document = mBufferModel.document();
+	if (pos >= document.length()) return document.length();
+	const std::size_t count = std::min<std::size_t>(4, document.length() - pos);
+	std::string joined;
+	const TStringView bytes = cursorBytes(document, pos, pos + count, joined);
+	if (count > 1 && bytes[0] == '\r' && bytes[1] == '\n') return pos + 2;
+	return pos + std::max<std::size_t>(TText::next(bytes), 1);
 }
 
 std::size_t MRFileEditor::prevCharOffset(std::size_t pos) noexcept {
-	char bytes[4];
-	std::size_t start = 0;
-	std::size_t count = 0;
-
 	if (pos == 0) return 0;
-	if (pos > 1 && mBufferModel.charAt(pos - 2) == '\r' && mBufferModel.charAt(pos - 1) == '\n') return pos - 2;
-	start = pos > sizeof(bytes) ? pos - sizeof(bytes) : 0;
-	count = pos - start;
-	for (std::size_t i = 0; i < count; ++i)
-		bytes[i] = mBufferModel.charAt(start + i);
-	std::size_t step = TText::prev(TStringView(bytes, count), count);
-	return pos - std::max<std::size_t>(step, 1);
+	const auto &document = mBufferModel.document();
+	if (pos > document.length()) return pos - 1;
+	const std::size_t count = std::min<std::size_t>(4, pos);
+	std::string joined;
+	const TStringView bytes = cursorBytes(document, pos - count, pos, joined);
+	if (count > 1 && bytes[count - 2] == '\r' && bytes[count - 1] == '\n') return pos - 2;
+	return pos - std::max<std::size_t>(TText::prev(bytes, count), 1);
 }
 
 std::size_t MRFileEditor::lineMoveOffset(std::size_t pos, int deltaLines, int targetVisualColumn) noexcept {
 	const std::size_t clampedPos = std::min(pos, mBufferModel.length());
 	const bool virtualFreeCursor = freeCursorMovementEnabled() && clampedPos == mBufferModel.cursor() && (!mBufferModel.hasSelection() || mCursorVisualLine > cachedCursorLineIndex());
-	if (targetVisualColumn < 0) targetVisualColumn = charColumn(mBufferModel.lineStart(pos), clampedPos);
+	if (targetVisualColumn < 0) targetVisualColumn = charColumn(clampedPos, clampedPos);
 	if (!virtualFreeCursor && !mFoldState.hasEffectiveClosedFolds()) {
 		std::size_t targetLineStart = mBufferModel.lineStart(clampedPos);
 
@@ -381,7 +389,7 @@ std::size_t MRFileEditor::lineMoveOffset(std::size_t pos, int deltaLines, int ta
 std::size_t MRFileEditor::tabStopMoveOffset(std::size_t pos, bool forward) noexcept {
 	const std::size_t cursor = std::min(pos, mBufferModel.length());
 	const std::size_t lineStart = lineStartOffset(cursor);
-	const MREditSetupSettings settings = effectiveEditSetupSettings();
+	const MREditSetupSettings &settings = effectiveEditSetupSettings();
 	const int currentColumn = (freeCursorMovementEnabled() && cursor == mBufferModel.cursor() && !mBufferModel.hasSelection() ? displayedCursorColumn() : charColumn(lineStart, cursor)) + 1;
 	const int targetColumn = forward ? nextResolvedEditFormatTabStopColumn(settings.formatLine, settings.tabSize, settings.leftMargin, settings.rightMargin, currentColumn) : prevResolvedEditFormatTabStopColumn(settings.formatLine, settings.tabSize, settings.leftMargin, settings.rightMargin, currentColumn);
 
@@ -389,44 +397,53 @@ std::size_t MRFileEditor::tabStopMoveOffset(std::size_t pos, bool forward) noexc
 }
 
 std::size_t MRFileEditor::prevWordOffset(std::size_t pos) noexcept {
-	std::size_t p = std::min(pos, mBufferModel.length());
-
-	while (p > 0 && !isWordByte(mBufferModel.charAt(p - 1)))
-		--p;
-	while (p > 0 && isWordByte(mBufferModel.charAt(p - 1)))
-		--p;
-	return p;
+	const auto &document = mBufferModel.document();
+	std::size_t end = document.length();
+	pos = std::min(pos, end);
+	std::size_t i = document.pieceCount();
+	if (pos < end / 2 && i > 1) {
+		end = 0;
+		i = 0;
+		while (end < pos) end += document.pieceChunk(i++).length;
+	}
+	bool inWord = false;
+	for (; i > 0 && pos > 0; --i) {
+		const auto piece = document.pieceChunk(i - 1);
+		end -= piece.length;
+		if (pos <= end) continue;
+		std::size_t local = pos - end;
+		while (local > 0) {
+			if (isWordByte(piece.data[local - 1])) inWord = true;
+			else if (inWord) return end + local;
+			--local;
+		}
+		pos = end;
+	}
+	return 0;
 }
 
 std::size_t MRFileEditor::nextWordOffset(std::size_t pos) noexcept {
-	std::size_t p = std::min(pos, mBufferModel.length());
-	std::size_t len = mBufferModel.length();
-
-	while (p < len && isWordByte(mBufferModel.charAt(p)))
-		++p;
-	while (p < len && !isWordByte(mBufferModel.charAt(p)))
-		++p;
-	return p;
+	const auto &document = mBufferModel.document();
+	if (pos >= document.length()) return document.length();
+	std::size_t start = 0;
+	bool inGap = false;
+	for (std::size_t i = 0; i < document.pieceCount(); ++i) {
+		const auto piece = document.pieceChunk(i);
+		std::size_t local = pos > start ? pos - start : 0;
+		while (local < piece.length) {
+			if (!isWordByte(piece.data[local])) inGap = true;
+			else if (inGap) return start + local;
+			++local;
+		}
+		start += piece.length;
+	}
+	return document.length();
 }
 
 std::size_t MRFileEditor::charPtrOffset(std::size_t start, int pos) noexcept {
-	std::size_t lineStart = mBufferModel.lineStart(start);
-	std::string lineText = mBufferModel.lineText(lineStart);
-	TStringView line(lineText.data(), lineText.size());
-	const MREditSetupSettings settings = effectiveEditSetupSettings();
-	std::size_t p = 0;
+	const std::size_t lineStart = mBufferModel.lineStart(start);
 	int visual = 0;
-	int target = std::max(pos, 0);
-
-	while (p < line.size()) {
-		std::size_t next = p;
-		std::size_t width = 0;
-		if (!nextDisplayChar(line, next, width, visual, settings)) break;
-		if (visual + static_cast<int>(width) > target) break;
-		visual += static_cast<int>(width);
-		p = next;
-	}
-	return lineStart + p;
+	return scanDocumentLine(lineStart, mBufferModel.length(), std::max(pos, 0), visual);
 }
 
 void MRFileEditor::ensureCursorVisible(bool centerCursor) {
