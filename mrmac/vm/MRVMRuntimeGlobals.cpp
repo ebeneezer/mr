@@ -4,11 +4,11 @@
 
 #include "../mrmac.h"
 
-#include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <initializer_list>
 #include <limits>
+#include <utility>
 
 namespace {
 using Value = VirtualMachine::Value;
@@ -63,12 +63,6 @@ std::uint64_t valueAsUint64(const Value &value, std::uint64_t fallback) {
 	return fallback;
 }
 
-std::string valueAsString(const Value &value) {
-	if (value.type == TYPE_STR) return value.s;
-	if (value.type == TYPE_INT) return std::to_string(value.i);
-	return std::string();
-}
-
 Value ensureMacroGlobalsHash(MRVMRuntimeKv &runtimeKv) {
 	return runtimeKv.ensureRoot("MACROGLOBALS");
 }
@@ -117,22 +111,27 @@ void hashWriteString(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::str
 int hashReadInt(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, int fallback) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, hash, key)) return fallback;
-	return valueAsInt(mrvmHashReadValue(store, store, hash, key), fallback);
+	Value value;
+	if (!store.tryRead(hash.hashHandle, key, value)) return fallback;
+	return valueAsInt(value, fallback);
 }
 
 std::uint64_t hashReadUint(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key, std::uint64_t fallback) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, hash, key)) return fallback;
-	return valueAsUint64(mrvmHashReadValue(store, store, hash, key), fallback);
+	Value value;
+	if (!store.tryRead(hash.hashHandle, key, value)) return fallback;
+	return valueAsUint64(value, fallback);
 }
 
 std::string hashReadString(MRVMRuntimeKv &runtimeKv, const Value &hash, const std::string &key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, hash, key)) return std::string();
-	return valueAsString(mrvmHashReadValue(store, store, hash, key));
+	Value value;
+	if (!store.tryRead(hash.hashHandle, key, value)) return std::string();
+	if (value.type == TYPE_STR) return std::move(value.s);
+	if (value.type == TYPE_INT) return std::to_string(value.i);
+	return std::string();
 }
 
 void writeGlobalEntryHash(MRVMRuntimeKv &runtimeKv, const Value &hash, int type, const Value &value) {
@@ -145,10 +144,10 @@ void writeGlobalEntryHash(MRVMRuntimeKv &runtimeKv, const Value &hash, int type,
 bool readGlobalEntryHash(MRVMRuntimeKv &runtimeKv, const Value &hash, MRVMRuntimeGlobalEntry &entry) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, hash, "type")) return false;
-	if (!mrvmHashContainsValue(store, store, hash, "value")) return false;
-	entry.type = hashReadInt(runtimeKv, hash, "type", TYPE_INT);
-	entry.value = mrvmHashReadValue(store, store, hash, "value");
+	Value type;
+	if (!store.tryRead(hash.hashHandle, "type", type)) return false;
+	if (!store.tryRead(hash.hashHandle, "value", entry.value)) return false;
+	entry.type = valueAsInt(type, TYPE_INT);
 	return true;
 }
 
@@ -159,19 +158,15 @@ bool findRuntimeGlobalEntryHash(MRVMRuntimeKv &runtimeKv, const std::string &key
 	return runtimeKv.findChild(byName, key, entryHash);
 }
 
-bool macroGlobalOrderContains(MRVMRuntimeKv &runtimeKv, const std::string &key) {
-	const std::vector<std::string> values = mrvmRuntimeGlobalOrderValues(runtimeKv);
-
-	return std::find(values.begin(), values.end(), key) != values.end();
-}
-
 void appendMacroGlobalOrderKeyIfMissing(MRVMRuntimeKv &runtimeKv, const std::string &key) {
-	if (macroGlobalOrderContains(runtimeKv, key)) return;
-
 	Value order = ensureMacroGlobalsChildPath(runtimeKv, {"runtime", "order"});
-	const int count = hashReadInt(runtimeKv, order, "count", 0) + 1;
-	hashWriteInt(runtimeKv, order, "count", count);
-	hashWriteString(runtimeKv, order, std::to_string(count), key);
+	const int count = hashReadInt(runtimeKv, order, "count", 0);
+
+	// Erased globals can keep their slot. The order can also be cleared independently.
+	for (int index = 1; index <= count; ++index)
+		if (!key.empty() && hashReadString(runtimeKv, order, std::to_string(index)) == key) return;
+	hashWriteInt(runtimeKv, order, "count", count + 1);
+	hashWriteString(runtimeKv, order, std::to_string(count + 1), key);
 }
 } // namespace
 
@@ -183,7 +178,7 @@ std::vector<std::string> mrvmRuntimeGlobalOrderValues(MRVMRuntimeKv &runtimeKv) 
 	values.reserve(count > 0 ? static_cast<std::size_t>(count) : 0);
 	for (int index = 1; index <= count; ++index) {
 		std::string key = hashReadString(runtimeKv, order, std::to_string(index));
-		if (!key.empty()) values.push_back(key);
+		if (!key.empty()) values.push_back(std::move(key));
 	}
 	return values;
 }
@@ -209,10 +204,11 @@ bool mrvmRuntimeGlobalRead(MRVMRuntimeKv &runtimeKv, const std::string &name, MR
 
 void mrvmRuntimeGlobalWrite(MRVMRuntimeKv &runtimeKv, const std::string &name, int type, const Value &value) {
 	Value byName = ensureMacroGlobalsChildPath(runtimeKv, {"runtime", "byName"});
-	Value entryHash = runtimeKv.ensureChild(byName, upperKey(name));
+	const std::string key = upperKey(name);
+	Value entryHash = runtimeKv.ensureChild(byName, key);
 
 	writeGlobalEntryHash(runtimeKv, entryHash, type, value);
-	appendMacroGlobalOrderKeyIfMissing(runtimeKv, upperKey(name));
+	appendMacroGlobalOrderKeyIfMissing(runtimeKv, key);
 }
 
 bool mrvmRuntimeGlobalErase(MRVMRuntimeKv &runtimeKv, const std::string &name) {

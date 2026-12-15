@@ -23,6 +23,7 @@
 #include <mutex>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "../../mrmac/mrmac.h"
 #include "../../mrmac/vm/MRVMRuntimeKv.hpp"
@@ -47,15 +48,15 @@ VirtualMachine::Value multiFileSearchRoot(MRVMRuntimeKv &runtimeKv) {
 
 int readInt(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key, int fallback = 0) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return fallback;
 	return stored.type == TYPE_INT ? stored.i : fallback;
 }
 
 std::size_t readSize(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return 0;
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return 0;
 	if (stored.type != TYPE_STR) return 0;
 	try {
 		std::size_t consumed = 0;
@@ -68,9 +69,9 @@ std::size_t readSize(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &pare
 
 std::string readString(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return std::string();
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
-	return stored.type == TYPE_STR ? stored.s : std::string();
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return std::string();
+	return stored.type == TYPE_STR ? std::move(stored.s) : std::string();
 }
 
 void writeInt(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key, int value) {
@@ -140,10 +141,10 @@ MultiFileSearchSession lastMultiFileSearchSession() {
 				match.preview = readString(runtimeKv, storedMatch, "preview");
 				match.previewMatchOffset = readSize(runtimeKv, storedMatch, "previewMatchOffset");
 				match.previewMatchLength = readSize(runtimeKv, storedMatch, "previewMatchLength");
-				file.matches.push_back(match);
+				file.matches.push_back(std::move(match));
 			}
 		}
-		session.files.push_back(file);
+		session.files.push_back(std::move(file));
 	}
 	return session;
 }

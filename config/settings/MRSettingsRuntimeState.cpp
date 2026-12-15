@@ -23,6 +23,7 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <utility>
 
 MRVMRuntimeKv &mrvmRuntimeKv() noexcept;
 std::recursive_mutex &mrvmExecutionMutex() noexcept;
@@ -86,27 +87,29 @@ VirtualMachine::Value settingsBranch(MRVMRuntimeKv &runtimeKv, const char *branc
 
 int readSettingsInt(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key, int fallback) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	VirtualMachine::Value value = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return fallback;
 	return value.type == TYPE_INT ? value.i : fallback;
 }
 
 std::string readSettingsString(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key, const std::string &fallback = std::string()) {
 	MRVMHashStore &store = runtimeKv.globalStore();
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	VirtualMachine::Value value = mrvmHashReadValue(store, store, parent, key);
-	return value.type == TYPE_STR ? value.s : fallback;
+	VirtualMachine::Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return fallback;
+	if (value.type == TYPE_STR) return std::move(value.s);
+	return fallback;
 }
 
 std::vector<std::string> readSettingsStringArray(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 	std::vector<std::string> values;
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return values;
-	VirtualMachine::Value value = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value value;
+	if (!store.tryRead(parent.hashHandle, key, value)) return values;
 	if (value.type != TYPE_STR_ARRAY) return values;
-	for (const VirtualMachine::Value &element : value.arrayValues)
-		if (element.type == TYPE_STR) values.push_back(element.s);
+	values.reserve(value.arrayValues.size());
+	for (VirtualMachine::Value &element : value.arrayValues)
+		if (element.type == TYPE_STR) values.push_back(std::move(element.s));
 	return values;
 }
 

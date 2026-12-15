@@ -5,6 +5,7 @@
 
 #include <mutex>
 #include <string>
+#include <utility>
 
 MRVMRuntimeKv &mrvmRuntimeKv() noexcept;
 std::recursive_mutex &mrvmExecutionMutex() noexcept;
@@ -24,8 +25,8 @@ int applicationUiInt(MRVMRuntimeKv &runtimeKv, const char *branch, const char *k
 	MRVMHashStore &store = runtimeKv.globalStore();
 	VirtualMachine::Value parent = applicationUiBranch(runtimeKv, branch);
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return fallback;
 	return stored.type == TYPE_INT ? stored.i : fallback;
 }
 
@@ -41,8 +42,8 @@ std::uint64_t applicationUiUnsigned(MRVMRuntimeKv &runtimeKv, const char *branch
 	MRVMHashStore &store = runtimeKv.globalStore();
 	VirtualMachine::Value parent = applicationUiBranch(runtimeKv, branch);
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return fallback;
 	if (stored.type != TYPE_STR) return fallback;
 	try {
 		std::size_t consumed = 0;
@@ -65,9 +66,9 @@ std::string applicationUiString(MRVMRuntimeKv &runtimeKv, const char *branch, co
 	MRVMHashStore &store = runtimeKv.globalStore();
 	VirtualMachine::Value parent = applicationUiBranch(runtimeKv, branch);
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return std::string();
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
-	return stored.type == TYPE_STR ? stored.s : std::string();
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return std::string();
+	return stored.type == TYPE_STR ? std::move(stored.s) : std::string();
 }
 
 void storeApplicationUiString(MRVMRuntimeKv &runtimeKv, const char *branch, const char *key, const std::string &value) {

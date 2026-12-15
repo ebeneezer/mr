@@ -7,6 +7,7 @@
 
 #include <mutex>
 #include <string>
+#include <utility>
 #include <vector>
 
 MRVMRuntimeKv &mrvmRuntimeKv() noexcept;
@@ -27,16 +28,16 @@ VirtualMachine::Value searchStateBranch(MRVMRuntimeKv &runtimeKv, const char *br
 int readSearchInt(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key, int fallback) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return fallback;
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return fallback;
 	return stored.type == TYPE_INT ? stored.i : fallback;
 }
 
 std::size_t readSearchSize(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return 0;
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return 0;
 	if (stored.type != TYPE_STR) return 0;
 	try {
 		std::size_t consumed = 0;
@@ -50,9 +51,9 @@ std::size_t readSearchSize(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value
 std::string readSearchString(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key) {
 	MRVMHashStore &store = runtimeKv.globalStore();
 
-	if (!mrvmHashContainsValue(store, store, parent, key)) return std::string();
-	VirtualMachine::Value stored = mrvmHashReadValue(store, store, parent, key);
-	return stored.type == TYPE_STR ? stored.s : std::string();
+	VirtualMachine::Value stored;
+	if (!store.tryRead(parent.hashHandle, key, stored)) return std::string();
+	return stored.type == TYPE_STR ? std::move(stored.s) : std::string();
 }
 
 void writeSearchInt(MRVMRuntimeKv &runtimeKv, const VirtualMachine::Value &parent, const char *key, int value) {
