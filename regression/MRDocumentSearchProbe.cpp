@@ -1,10 +1,25 @@
 #include "mrmac/vm/MRVMRuntimeInternal.hpp"
 #include "mrmac/vm/MRVMSystemVariables.hpp"
+#include "ui/MREditWindow.hpp"
 
 #include <iostream>
 #include <string>
 
 namespace {
+
+bool checkWord(MRFileEditor *editor, mr::editor::TextDocument &document) {
+	// The delimiter shares its first UTF-8 byte with both ö and ß.
+	const std::string word = "Größe";
+	const std::string delimiter = "ä";
+	document.setText("\r\n\t" + word + delimiter + "rest");
+	const std::size_t stop = 3 + word.size();
+	document.replace({1, 2}, "\n");
+	document.replace({stop + 1, stop + 2}, delimiter.substr(1));
+	using namespace mrvm_runtime;
+	if (!gotoEditorLine(editor, 2) || !moveEditorFirstWord(editor)) return false;
+	if (currentEditorWord(editor, " " + delimiter) != word || currentEditorCursorOffset(editor) != stop) return false;
+	return currentEditorWord(editor, delimiter).empty() && currentEditorCursorOffset(editor) == stop;
+}
 
 bool checkSearch(BackgroundEditSession &session) {
 	// Split both the CRLF and the match. The match straddles a 64 KiB
@@ -43,8 +58,13 @@ bool checkSearch(BackgroundEditSession &session) {
 int main() {
 	BackgroundEditSession session;
 	g_backgroundEditSession = &session;
-	const bool passed = checkSearch(session);
+	const bool search = checkSearch(session);
+	const bool background = checkWord(nullptr, session.document);
 	g_backgroundEditSession = nullptr;
-	if (!passed) std::cerr << "MRMac search across document pieces failed.\n";
-	return passed ? 0 : 1;
+	MREditWindow window(TRect(0, 0, 80, 25), "Word", 1);
+	MRFileEditor *editor = window.getEditor();
+	const bool foreground = checkWord(editor, editor->bufferModel().document());
+	if (!search) std::cerr << "MRMac search across document pieces failed.\n";
+	if (!background || !foreground) std::cerr << "MRMac UTF-8 word or delimiter across document pieces failed.\n";
+	return search && background && foreground ? 0 : 1;
 }

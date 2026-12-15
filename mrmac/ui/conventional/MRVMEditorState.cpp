@@ -17,6 +17,7 @@
 #define Uses_TProgram
 #define Uses_TView
 #include <tvision/tv.h>
+#include <glib.h>
 
 #include <algorithm>
 #include <array>
@@ -597,52 +598,73 @@ bool setCurrentEditorInsertMode(bool on) {
 }
 
 std::string currentEditorLineText(MRFileEditor *editor) {
-	std::string out;
-	uint start;
-	uint end;
+	if (editor != nullptr) return editor->lineTextAtOffset(editor->cursorOffset());
 	BackgroundEditSession *session = currentBackgroundEditSession();
-	if (editor == nullptr) {
-		if (session == nullptr) return out;
-		return session->document.lineText(session->cursorOffset);
+	return session != nullptr ? session->document.lineText(session->cursorOffset) : std::string();
+}
+
+static bool matchesWordDelimiter(const mr::editor::TextDocument &document, std::size_t index, const char *data, std::size_t available,
+                                 std::size_t length, const std::string &delimiters) {
+	if (available >= length) return delimiters.find(data, 0, length) != std::string::npos;
+	// A delimiter may span original and add-buffer pieces.
+	char bytes[4];
+	std::memcpy(bytes, data, available);
+	while (available < length && ++index < document.pieceCount()) {
+		const auto next = document.pieceChunk(index);
+		const auto n = std::min(next.length, length - available);
+		std::memcpy(bytes + available, next.data, n);
+		available += n;
 	}
-	start = editor->lineStartOffset(editor->cursorOffset());
-	end = editor->lineEndOffset(editor->cursorOffset());
-	out.reserve(end >= start ? end - start : 0);
-	for (uint p = start; p < end; ++p)
-		out.push_back(editor->charAtOffset(p));
-	return out;
+	return available == length && delimiters.find(bytes, 0, length) != std::string::npos;
 }
 
 std::string currentEditorWord(MRFileEditor *editor, const std::string &delimiters) {
-	std::string out;
-	uint pos;
-	uint end;
 	BackgroundEditSession *session = currentBackgroundEditSession();
-	if (editor == nullptr) {
-		if (session == nullptr) return out;
-		pos = static_cast<uint>(session->cursorOffset);
-		end = static_cast<uint>(session->document.lineEnd(session->cursorOffset));
-		while (pos < end) {
-			char c = session->document.charAt(pos);
-			if (delimiters.find(c) != std::string::npos) break;
-			out.push_back(c);
-			++pos;
+	if (editor == nullptr && session == nullptr) return {};
+	const auto &document = editor != nullptr ? editor->bufferModel().document() : session->document;
+	std::array<unsigned char, 256> widths{};
+	widths['\r'] = widths['\n'] = 1;
+	for (std::size_t i = 0; i < delimiters.size();) {
+		const char *p = delimiters.data() + i;
+		const auto lead = static_cast<unsigned char>(*p);
+		unsigned char width = 1;
+		if (lead >= 0x80 && g_utf8_get_char_validated(p, delimiters.size() - i) <= 0x10ffff)
+			width = static_cast<unsigned char>(g_utf8_next_char(p) - p);
+		widths[lead] = width;
+		i += width;
+	}
+
+	// Keep one byte beyond the VM limit to report overflow after advancing to the delimiter.
+	constexpr std::size_t overflowLength = 255;
+	std::string out;
+	std::size_t pos = currentEditorCursorOffset(editor);
+	std::size_t base = 0;
+	const std::size_t count = document.pieceCount();
+	for (std::size_t i = 0; i < count; ++i) {
+		const auto piece = document.pieceChunk(i);
+		const std::size_t local = pos - base;
+		base += piece.length;
+		if (local >= piece.length) continue;
+		const char *start = piece.data + local;
+		const char *end = piece.data + piece.length;
+		const char *p = start;
+		while (p < end) {
+			const auto width = widths[static_cast<unsigned char>(*p)];
+			if (width == 1 || (width > 1 && matchesWordDelimiter(document, i, p, end - p, width, delimiters))) break;
+			++p;
 		}
+		const std::size_t n = p - start;
+		out.append(start, std::min(n, overflowLength - out.size()));
+		pos += n;
+		if (p < end) break;
+	}
+	if (editor != nullptr) {
+		editor->setCursorOffset(pos, 0);
+		editor->revealCursor(True);
+	} else {
 		session->cursorOffset = pos;
 		session->clearSelection();
-		mrvmEnforceStringLength(out);
-		return out;
 	}
-	pos = editor->cursorOffset();
-	end = editor->lineEndOffset(pos);
-	while (pos < end) {
-		char c = editor->charAtOffset(pos);
-		if (delimiters.find(c) != std::string::npos) break;
-		out.push_back(c);
-		pos = editor->nextCharOffset(pos);
-	}
-	editor->setCursorOffset(pos, 0);
-	editor->revealCursor(True);
 	mrvmEnforceStringLength(out);
 	return out;
 }
@@ -807,12 +829,10 @@ bool deleteEditorLine(MRFileEditor *editor) {
 }
 
 int currentEditorColumn(MRFileEditor *editor) {
-	uint lineStart;
 	BackgroundEditSession *session = currentBackgroundEditSession();
 	if (editor == nullptr) return session != nullptr ? static_cast<int>(session->document.column(session->cursorOffset) + 1) : 1;
 	if (editor->freeCursorMovementEnabled()) return editor->currentColumnNumber();
-	lineStart = editor->lineStartOffset(editor->cursorOffset());
-	return editor->charColumn(lineStart, editor->cursorOffset()) + 1;
+	return editor->charColumn(editor->cursorOffset(), editor->cursorOffset()) + 1;
 }
 
 bool currentUiCursorPosition(int &x, int &y) {

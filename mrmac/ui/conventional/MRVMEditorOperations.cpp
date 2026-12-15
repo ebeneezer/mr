@@ -146,42 +146,36 @@ bool moveEditorWordRight(MRFileEditor *editor) {
 }
 
 bool moveEditorFirstWord(MRFileEditor *editor) {
-	uint pos;
-	uint end;
 	BackgroundEditSession *session = currentBackgroundEditSession();
-	if (editor == nullptr) {
-		if (session == nullptr) return false;
-		pos = static_cast<uint>(session->document.lineStart(session->cursorOffset));
-		end = static_cast<uint>(session->document.lineEnd(session->cursorOffset));
-		while (pos < end) {
-			char c = session->document.charAt(pos);
-			if (c != ' ' && c != '\t') break;
-			++pos;
-		}
-		return setEditorCursor(nullptr, pos);
+	if (editor == nullptr && session == nullptr) return false;
+	const auto &document = editor != nullptr ? editor->bufferModel().document() : session->document;
+	std::size_t pos = document.lineStart(currentEditorCursorOffset(editor));
+	std::size_t base = 0;
+	const std::size_t count = document.pieceCount();
+	for (std::size_t i = 0; i < count; ++i) {
+		const auto piece = document.pieceChunk(i);
+		const std::size_t local = pos - base;
+		base += piece.length;
+		if (local >= piece.length) continue;
+		const char *start = piece.data + local;
+		const char *end = piece.data + piece.length;
+		const char *p = start;
+		while (p < end && (*p == ' ' || *p == '\t')) ++p;
+		pos += p - start;
+		if (p < end) break;
 	}
-	pos = editor->lineStartOffset(editor->cursorOffset());
-	end = editor->lineEndOffset(editor->cursorOffset());
-	while (pos < end) {
-		char c = editor->charAtOffset(pos);
-		if (c != ' ' && c != '	') break;
-		pos = editor->nextCharOffset(pos);
-	}
-	return setEditorCursor(editor, pos);
+	return setEditorCursor(editor, static_cast<uint>(pos));
 }
 
 bool gotoEditorLine(MRFileEditor *editor, int lineNum) {
-	uint pos = 0;
 	BackgroundEditSession *session = currentBackgroundEditSession();
-	if (lineNum < 1) return false;
-	if (editor == nullptr) {
-		if (session == nullptr) return false;
-		pos = static_cast<uint>(session->document.lineStartByIndex(static_cast<std::size_t>(lineNum - 1)));
-		return setEditorCursor(nullptr, pos);
-	}
-	for (int i = 1; i < lineNum && pos < editor->bufferLength(); ++i)
-		pos = editor->nextLineOffset(pos);
-	return setEditorCursor(editor, pos);
+	if (lineNum < 1 || (editor == nullptr && session == nullptr)) return false;
+	const auto &document = editor != nullptr ? editor->bufferModel().document() : session->document;
+	const std::size_t index = static_cast<std::size_t>(lineNum - 1);
+	std::size_t pos = index == 0 ? 0 : document.lineStartByIndex(index);
+	// Foreground GOTO_LINE advances past an unterminated last line on overshoot.
+	if (editor != nullptr && document.exactLineCountKnown() && index >= document.lineCount()) pos = document.length();
+	return setEditorCursor(editor, static_cast<uint>(pos));
 }
 
 bool gotoEditorCol(MRFileEditor *editor, int colNum) {
@@ -395,20 +389,15 @@ bool replaceEditorBuffer(MRFileEditor *editor, const std::string &text, std::siz
 
 int lineIndexForPtr(MRFileEditor *editor, uint ptr) {
 	BackgroundEditSession *session = currentBackgroundEditSession();
-	uint pos = 0;
-	int line = 0;
-	if (editor == nullptr) {
-		if (session == nullptr) return 0;
-		return static_cast<int>(session->document.lineIndex(ptr));
+	if (editor == nullptr) return session != nullptr ? static_cast<int>(session->document.lineIndex(ptr)) : 0;
+	const auto &document = editor->bufferModel().document();
+	std::size_t line = document.lineIndex(ptr);
+	// Keep the foreground next-line convention at the end of an unterminated file.
+	if (ptr >= document.length() && document.length() != 0) {
+		const char last = document.charAt(document.length() - 1);
+		if (last != '\r' && last != '\n') ++line;
 	}
-	if (ptr > editor->bufferLength()) ptr = editor->bufferLength();
-	while (pos < ptr && pos < editor->bufferLength()) {
-		uint next = editor->nextLineOffset(pos);
-		if (next <= pos || next > ptr) break;
-		pos = next;
-		++line;
-	}
-	return line;
+	return static_cast<int>(line);
 }
 
 int blockStatusValue(MREditWindow *win) {
