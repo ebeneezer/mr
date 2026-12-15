@@ -1,0 +1,495 @@
+host,unit,changed_since_tag,phase_28_m1,groups,functions_editor,functions_combined,functions_total,lines_editor,lines_combined,lines_total,branches_editor,branches_combined,branches_total,regions_editor,regions_combined,regions_total
+M1,app/MRAppState.cpp,0,hit,editor dialogs views runtime,4,4,5,188,188,194,219,219,288,195,195,213
+M1,app/MRCommandRouter.cpp,1,outside,editor dialogs views,14,16,117,169,210,2274,194,204,1646,134,150,1802
+M1,app/MRDebuggerCommandRoute.cpp,0,hit,editor dialogs views runtime,3,3,7,21,21,148,21,21,136,27,27,160
+M1,app/MREditorApp.cpp,1,outside,editor dialogs views runtime,20,22,28,284,290,498,164,165,372,235,238,400
+M1,app/MREditorAppMacroRecording.cpp,1,outside,editor dialogs views runtime,5,5,21,20,20,331,13,13,156,21,21,220
+M1,app/MREditorAppPresentation.cpp,1,outside,editor dialogs views runtime,19,19,24,368,372,509,126,128,282,207,210,337
+M1,app/MREditorAppStartup.cpp,1,outside,editor dialogs views runtime,21,21,28,294,294,585,109,109,358,226,226,497
+M1,app/MRFunctionKeyBindings.cpp,0,hit,editor dialogs views runtime,12,12,15,231,231,356,97,97,232,133,133,255
+M1,app/MRLibraryReference.cpp,0,miss,runtime,0,1,7,0,4,89,0,2,62,0,4,77
+M1,app/MRMacroDebuggerCommandRoute.cpp,0,miss,runtime,0,1,7,0,8,59,0,8,56,0,12,70
+M1,app/MRMenuFactory.cpp,0,hit,editor dialogs views runtime,14,14,15,46,46,56,1,1,6,16,16,22
+M1,app/MRPrivilegedFileBroker.cpp,0,hit,editor probes dialogs views runtime operations panes,2,2,7,6,6,28,1,1,2,4,4,12
+M1,app/MRRuntimeScheduler.cpp,1,outside,editor,13,13,23,175,175,381,69,69,216,116,116,253
+M1,app/MRRuntimeTimerSource.cpp,0,hit,editor,3,3,3,11,11,11,2,2,4,7,7,8
+M1,app/MRUpdate.cpp,0,hit,editor dialogs views runtime,10,10,46,43,43,594,18,18,458,36,36,628
+M1,app/MRUpdateInstall.cpp,0,miss,runtime,0,1,47,0,9,682,0,1,469,0,3,677
+M1,app/MRVersion.cpp,0,hit,editor probes dialogs views runtime operations panes,6,6,12,29,29,47,5,5,8,14,14,22
+M1,app/commands/MRBentoWorkspaceCodec.cpp,0,miss,runtime,0,6,16,0,62,283,0,41,342,0,74,413
+M1,app/commands/MRBuildCommands.cpp,0,miss,runtime,0,1,1,0,3,5,0,1,4,0,4,6
+M1,app/commands/MRExternalCommand.cpp,0,hit,editor probes dialogs views runtime,3,14,22,86,210,388,43,108,276,83,205,403
+M1,app/commands/MRLogViewer.cpp,1,outside,editor dialogs,1,1,22,8,8,482,1,1,84,3,3,158
+M1,app/commands/MRVirtualDesktopCommands.cpp,0,hit,editor dialogs views runtime,8,8,15,63,63,114,36,37,82,54,54,106
+M1,app/commands/MRWindowCommands.cpp,0,hit,editor probes dialogs views runtime operations panes,26,27,45,180,187,428,64,71,234,132,141,321
+M1,app/commands/MRWindowFileOperations.cpp,0,hit,editor dialogs views runtime,8,14,35,77,124,626,22,43,398,50,89,494
+M1,app/commands/MRWindowRuntimeState.cpp,1,hit,editor probes dialogs views runtime operations panes,7,7,9,39,39,61,6,6,18,19,19,41
+M1,app/commands/MRWorkspaceCommands.cpp,1,outside,editor dialogs views runtime,2,2,31,30,30,744,6,6,474,11,11,566
+M1,app/commands/MRWorkspaceRuntime.cpp,0,hit,editor probes dialogs views runtime operations panes,6,6,11,44,47,169,21,22,124,39,40,161
+M1,app/export/MRPdfTextExporter.cpp,1,outside,editor dialogs operations,1,10,10,16,210,268,8,80,150,15,149,191
+M1,app/router/MRCommandRouterGit.cpp,0,hit,editor dialogs views runtime,5,5,6,57,57,83,20,20,38,37,37,49
+M1,app/router/MRCommandRouterPdf.cpp,0,miss,editor dialogs,3,3,11,37,37,234,9,9,117,22,22,158
+M1,app/router/MRCommandRouterSearch.cpp,1,outside,editor dialogs views,10,10,32,241,241,838,56,57,437,87,87,570
+M1,app/router/MRCommandRouterSearchCore.cpp,1,outside,editor dialogs operations,19,19,29,205,205,390,71,74,216,220,222,482
+M1,app/router/MRCommandRouterSearchDialogs.cpp,1,outside,editor dialogs,1,1,9,12,12,236,4,4,76,8,8,108
+M1,app/router/MRCommandRouterSearchMultiFile.cpp,1,hit,editor dialogs views runtime,17,17,27,206,209,353,67,70,144,122,126,212
+M1,app/router/MRCommandRouterSearchMultiFileCollect.cpp,1,outside,editor operations,11,11,11,196,200,275,84,88,168,148,150,251
+M1,app/router/MRCommandRouterSearchMultiFileDialog.cpp,0,miss,editor dialogs,52,52,56,1075,1075,1240,243,247,522,452,455,678
+M1,app/router/MRCommandRouterSearchMultiFileReplaceAllDialog.cpp,0,miss,editor dialogs,11,11,19,98,98,251,39,40,142,76,77,173
+M1,app/router/MRCommandRouterSearchMultiFileSession.cpp,0,miss,editor dialogs operations,16,16,25,192,192,459,77,77,294,147,147,405
+M1,app/router/MRCommandRouterSearchState.cpp,1,hit,editor dialogs views,9,9,16,68,68,141,3,3,40,15,15,74
+M1,app/router/MRCommandRouterText.cpp,0,miss,editor dialogs,4,4,23,42,42,240,20,20,152,30,30,206
+M1,app/services/MRGdbMi.cpp,0,miss,runtime,0,1,17,0,12,245,0,11,194,0,6,223
+M1,app/services/MRGdbSession.cpp,1,outside,runtime panes,0,6,64,0,14,1311,0,5,899,0,25,1075
+M1,app/services/MRWorkspaceServiceContext.cpp,0,miss,probes,0,14,26,0,156,407,0,65,246,0,108,308
+M1,app/utils/MRFileIOUtils.cpp,1,outside,editor probes dialogs views runtime operations panes,19,20,23,238,264,317,144,176,234,232,259,321
+M1,app/utils/MRStringUtils.cpp,0,hit,editor probes dialogs views runtime operations panes,4,4,4,27,29,37,17,18,38,29,30,46
+M1,config/settings/MRSettingsAssignmentParsing.cpp,1,outside,editor dialogs views runtime,31,31,41,283,283,508,126,126,400,250,250,492
+M1,config/settings/MRSettingsAssignments.cpp,0,hit,editor dialogs views runtime,2,2,2,609,609,719,390,390,644,661,661,891
+M1,config/settings/MRSettingsAutoexec.cpp,0,hit,editor dialogs views runtime,3,3,8,15,15,65,0,0,24,3,3,36
+M1,config/settings/MRSettingsCompilerProfiles.cpp,1,outside,editor probes dialogs views runtime,4,46,54,28,528,787,9,240,626,17,435,818
+M1,config/settings/MRSettingsEditFormat.cpp,1,outside,editor probes dialogs views runtime operations panes,12,12,16,151,151,255,69,71,190,120,120,250
+M1,config/settings/MRSettingsEditProfiles.cpp,1,outside,editor probes dialogs views runtime operations panes,9,9,17,111,111,319,27,28,268,46,47,313
+M1,config/settings/MRSettingsEditSetup.cpp,1,outside,editor probes dialogs views runtime operations panes,41,42,60,641,652,787,442,463,762,583,609,880
+M1,config/settings/MRSettingsHeroMessages.cpp,0,hit,editor dialogs views runtime,5,5,5,43,43,50,15,15,30,32,32,43
+M1,config/settings/MRSettingsHistory.cpp,0,hit,editor dialogs views runtime,59,60,70,389,395,476,108,112,214,219,226,313
+M1,config/settings/MRSettingsKeymapProfiles.cpp,0,hit,editor dialogs views runtime,9,9,10,92,92,108,37,37,62,52,52,75
+M1,config/settings/MRSettingsNormalize.cpp,1,outside,editor dialogs views runtime,2,2,4,51,51,117,30,30,88,42,42,103
+M1,config/settings/MRSettingsPaths.cpp,0,hit,editor probes dialogs views runtime operations panes,44,44,51,336,344,416,138,147,314,302,312,460
+M1,config/settings/MRSettingsRuntime.cpp,1,outside,editor probes dialogs views runtime,9,9,13,71,71,123,20,22,78,48,49,111
+M1,config/settings/MRSettingsRuntimeState.cpp,1,hit,editor probes dialogs views runtime operations panes,114,114,116,793,793,823,202,204,386,442,443,592
+M1,config/settings/MRSettingsSnapshotAssignments.cpp,1,outside,editor dialogs views runtime,1,1,3,491,491,632,369,369,656,618,618,868
+M1,config/settings/MRSettingsSnapshotIO.cpp,1,outside,editor dialogs views runtime,37,37,40,507,507,665,139,139,310,216,216,377
+M1,config/settings/MRSettingsSourceModel.cpp,1,outside,editor probes dialogs views runtime,13,13,17,155,208,266,98,132,202,154,201,250
+M1,config/settings/MRSettingsStorage.cpp,0,hit,editor probes dialogs views runtime,7,7,12,21,21,36,0,0,0,7,7,12
+M1,config/settings/MRSettingsStructuredStorage.cpp,1,outside,editor probes dialogs views runtime operations panes,52,55,59,380,408,476,47,54,104,127,136,195
+M1,config/settings/MRSettingsThemeFiles.cpp,1,outside,editor dialogs views runtime,20,20,23,239,239,285,83,83,188,164,164,265
+M1,config/settings/MRSettingsThemesProfiles.cpp,1,outside,editor probes dialogs views runtime operations panes,25,25,34,180,180,434,88,88,406,126,126,569
+M1,config/settings/MRSettingsWindowColorParsing.cpp,0,hit,editor dialogs views runtime,3,3,4,39,39,51,28,28,54,50,50,66
+M1,coprocessor/MRCoprocessor.cpp,0,hit,editor probes dialogs views runtime operations panes,22,22,31,263,263,479,57,57,188,120,120,247
+M1,coprocessor/MRCoprocessorBentoDispatch.cpp,0,miss,runtime,0,4,4,0,39,56,0,14,34,0,20,34
+M1,coprocessor/MRCoprocessorDeferredPlayback.cpp,1,outside,runtime,0,36,54,0,353,612,0,122,416,0,219,483
+M1,coprocessor/MRCoprocessorDispatch.cpp,1,outside,editor dialogs views runtime,15,15,42,218,220,850,152,157,722,234,236,903
+M1,coprocessor/MRCoprocessorTelemetry.cpp,0,hit,editor probes dialogs views runtime operations panes,13,13,15,259,259,361,91,93,200,130,130,210
+M1,coprocessor/MRCoprocessorWorkerLifecycle.cpp,1,outside,editor probes dialogs views runtime operations panes,10,10,12,233,234,286,78,80,134,105,106,152
+M1,coprocessor/MRPerformance.cpp,0,hit,editor dialogs views runtime,30,30,32,252,254,288,68,74,128,132,135,176
+M1,derivedstate/MRFoldingDerivedState.cpp,1,outside,editor probes dialogs views runtime operations panes,31,31,67,173,173,524,77,77,458,174,174,602
+M1,derivedstate/MRMiniMapDerivedState.cpp,0,hit,editor probes dialogs views runtime operations panes,9,9,10,30,30,35,2,2,8,16,16,25
+M1,derivedstate/MRSyntaxDerivedState.cpp,1,outside,editor probes dialogs views runtime operations panes,19,19,19,91,91,97,32,33,42,60,61,67
+M1,dialogs/MRAbout.cpp,0,miss,editor dialogs,20,20,36,194,194,411,62,62,206,127,127,297
+M1,dialogs/MRAcquireDialog.cpp,0,miss,editor dialogs,21,21,37,180,180,456,58,58,302,143,143,390
+M1,dialogs/MRColorSetup.cpp,0,miss,editor dialogs,27,27,37,223,223,420,84,84,220,155,155,287
+M1,dialogs/MRCompilerProfiles.cpp,0,miss,editor dialogs,14,14,49,173,173,710,36,36,348,82,82,445
+M1,dialogs/MRDirtyGating.cpp,0,miss,dialogs,0,5,14,0,71,246,0,26,150,0,46,184
+M1,dialogs/MRFileInformation.cpp,0,miss,editor dialogs,18,18,18,195,195,256,105,107,223,196,198,280
+M1,dialogs/MRKeymapManager.cpp,1,outside,editor dialogs,38,38,150,269,269,1529,58,58,788,146,146,1088
+M1,dialogs/MRMacroFile.cpp,1,outside,editor dialogs,20,21,63,193,202,885,59,60,524,130,133,693
+M1,dialogs/MRPdfExportDialog.cpp,0,miss,editor dialogs,14,14,24,164,164,291,36,36,172,92,92,228
+M1,dialogs/MRWindowList.cpp,0,hit,editor probes dialogs views runtime operations panes,35,37,63,426,462,1018,168,194,698,356,388,890
+M1,dialogs/extensions/MRFileExtensionEditorSettings.cpp,0,miss,editor dialogs,33,33,49,405,405,609,116,116,322,280,280,467
+M1,dialogs/extensions/MRFileExtensionProfileDrafts.cpp,0,miss,editor dialogs,21,21,34,286,286,671,164,164,588,312,312,717
+M1,dialogs/extensions/MRFileExtensionProfileSelection.cpp,0,miss,editor dialogs,2,2,4,22,22,38,10,10,38,22,22,45
+M1,dialogs/extensions/MRFileExtensionProfiles.cpp,0,miss,editor dialogs,43,43,72,340,340,713,96,96,388,210,210,519
+M1,dialogs/setup/MRSetup.cpp,0,miss,editor dialogs,1,1,1,28,28,31,18,18,20,9,9,11
+M1,dialogs/setup/MRSetupBackups.cpp,0,miss,editor dialogs,34,34,45,309,309,501,99,99,290,201,201,368
+M1,dialogs/setup/MRSetupCommon.cpp,0,hit,editor dialogs,56,56,68,473,473,639,236,237,440,392,392,589
+M1,dialogs/setup/MRSetupLiveLogs.cpp,0,miss,editor dialogs,7,7,8,127,127,174,51,51,128,103,103,158
+M1,dialogs/setup/MRSetupPaths.cpp,0,miss,editor dialogs,36,36,57,330,330,727,87,87,304,181,181,401
+M1,dialogs/setup/MRSetupSections.cpp,0,miss,editor dialogs,3,3,15,66,66,287,15,15,158,20,20,197
+M1,dialogs/setup/MRSetupUserInterface.cpp,0,miss,editor dialogs,31,31,33,559,559,748,184,184,420,301,301,478
+M1,diff/MRMyersDiff.cpp,1,outside,editor views runtime panes,4,6,7,64,200,217,35,166,188,64,216,228
+M1,keymap/MRKeymapActionCatalog.cpp,1,outside,editor probes,3,3,6,25,25,34,2,2,4,7,7,11
+M1,keymap/MRKeymapContext.cpp,0,miss,editor runtime,2,3,3,12,17,18,5,9,10,6,11,12
+M1,keymap/MRKeymapProfile.cpp,1,outside,editor probes dialogs views runtime,15,23,38,174,268,599,107,172,424,163,263,510
+M1,keymap/MRKeymapResolver.cpp,1,outside,editor probes dialogs views runtime,8,9,9,70,102,104,28,57,72,43,76,80
+M1,keymap/MRKeymapSequence.cpp,1,outside,editor probes,3,3,3,37,37,39,22,22,36,37,37,47
+M1,keymap/MRKeymapToken.cpp,1,outside,editor probes dialogs,8,9,9,106,111,125,74,74,102,112,113,132
+M1,keymap/MRKeymapTrie.cpp,1,outside,editor probes dialogs views runtime,3,3,4,73,75,79,32,37,50,48,52,64
+M1,mr.cpp,0,hit,editor,2,2,2,61,61,81,23,23,44,32,32,49
+M1,mrmac/MRMacroExecutionSession.cpp,0,hit,editor runtime,9,9,22,57,57,190,13,13,96,29,29,112
+M1,mrmac/MRMacroRunner.cpp,1,outside,editor dialogs views runtime,25,26,41,250,317,731,107,110,454,198,205,592
+M1,mrmac/MRVM.cpp,1,outside,editor probes dialogs views runtime operations panes,20,27,38,155,192,321,45,52,158,113,134,243
+M1,mrmac/MRVMDebugSession.cpp,0,miss,runtime,0,17,36,0,160,560,0,48,366,0,124,463
+M1,mrmac/MRVMDebugValues.cpp,0,miss,runtime,0,4,10,0,40,361,0,15,204,0,30,284
+M1,mrmac/mrmac.c,1,outside,editor probes dialogs views runtime operations,91,110,122,1221,1786,2696,505,850,1549,1130,1747,2580
+M1,mrmac/ui/conventional/MRVMDeferredUi.cpp,0,hit,editor runtime,7,7,29,59,59,819,75,75,808,113,113,1059
+M1,mrmac/ui/conventional/MRVMEditor.cpp,0,hit,editor runtime,1,2,54,5,14,190,2,5,34,5,12,92
+M1,mrmac/ui/conventional/MRVMEditorOperations.cpp,1,outside,editor probes dialogs views runtime operations,12,19,75,76,129,703,22,54,472,58,112,689
+M1,mrmac/ui/conventional/MRVMEditorState.cpp,1,outside,editor probes dialogs views runtime operations,19,30,59,84,282,736,23,159,532,60,271,770
+M1,mrmac/ui/conventional/MRVMMacroDialogRuntime.cpp,0,hit,editor,17,17,44,129,129,621,33,33,240,80,80,372
+M1,mrmac/ui/conventional/MRVMScreen.cpp,1,outside,editor dialogs views runtime,18,20,52,153,163,568,71,76,294,118,122,422
+M1,mrmac/ui/conventional/MRVMScreenState.cpp,1,outside,editor dialogs views runtime,41,43,60,350,366,663,178,184,586,293,303,688
+M1,mrmac/ui/conventional/MRVMUiStateRuntime.cpp,0,miss,editor dialogs runtime,2,8,11,17,61,155,4,13,98,8,27,124
+M1,mrmac/ui/modeless/MRMacroModelessCanvas.cpp,1,outside,editor,9,9,9,103,103,104,68,68,94,101,101,108
+M1,mrmac/ui/modeless/MRMacroModelessControls.cpp,0,miss,editor,58,58,70,334,334,484,103,103,254,260,260,396
+M1,mrmac/ui/modeless/MRMacroModelessUi.cpp,1,outside,editor dialogs views runtime,42,42,72,514,514,846,239,239,628,421,421,786
+M1,mrmac/ui/modeless/MRMacroUiCollections.cpp,1,outside,editor,55,55,61,454,454,585,214,214,378,391,391,533
+M1,mrmac/ui/modeless/MRVMMacroModelessProcedures.cpp,0,hit,editor,8,8,8,522,522,742,341,341,830,742,742,1140
+M1,mrmac/ui/modeless/MRVMModelessUiRuntime.cpp,1,outside,editor,28,28,29,413,413,449,143,143,272,275,275,372
+M1,mrmac/ui/modeless/MRVMModelessUiStorage.cpp,1,outside,editor,51,51,53,378,378,409,67,67,108,161,161,203
+M1,mrmac/ui/modeless/MRVMModelessWindowRuntime.cpp,1,outside,editor,45,45,60,620,620,788,221,221,476,438,438,688
+M1,mrmac/vm/MRVMBytecodeExecution.cpp,1,outside,editor dialogs views runtime operations,12,12,13,332,371,730,196,229,558,335,366,722
+M1,mrmac/vm/MRVMDebugExecution.cpp,0,hit,editor dialogs views runtime operations,3,14,32,16,213,700,6,50,386,41,129,513
+M1,mrmac/vm/MRVMDelayRuntime.cpp,0,hit,editor dialogs views runtime operations,3,3,8,20,20,61,0,0,30,18,18,60
+M1,mrmac/vm/MRVMExecSessions.cpp,1,outside,editor runtime operations,67,69,89,453,489,700,89,97,322,223,239,502
+M1,mrmac/vm/MRVMExecutionRuntime.cpp,0,hit,editor runtime,1,3,13,3,66,188,2,13,50,3,12,66
+M1,mrmac/vm/MRVMHash.cpp,1,outside,editor probes dialogs views runtime operations panes,27,27,30,193,193,244,61,61,126,126,126,183
+M1,mrmac/vm/MRVMIntrinsics.cpp,1,outside,editor dialogs views runtime operations,4,4,5,49,65,501,86,93,564,49,66,656
+M1,mrmac/vm/MRVMKeymapRuntime.cpp,0,hit,editor,3,3,22,8,8,409,2,2,232,6,6,279
+M1,mrmac/vm/MRVMMacroLoading.cpp,0,hit,editor runtime,4,8,12,101,169,367,41,66,234,90,142,314
+M1,mrmac/vm/MRVMMacroRuntime.cpp,1,outside,editor dialogs views runtime operations,31,31,82,228,228,797,85,85,514,178,178,667
+M1,mrmac/vm/MRVMMacroSpecRuntime.cpp,0,hit,editor runtime,5,5,7,44,44,70,10,10,40,20,20,55
+M1,mrmac/vm/MRVMProcedureCatalog.cpp,0,hit,editor dialogs views runtime,3,3,3,348,348,369,215,215,358,164,164,185
+M1,mrmac/vm/MRVMProcessRuntime.cpp,0,hit,editor probes dialogs views runtime operations panes,11,11,29,89,89,506,22,22,356,46,46,545
+M1,mrmac/vm/MRVMProfile.cpp,0,hit,editor probes runtime,17,18,18,394,423,451,343,401,570,536,569,643
+M1,mrmac/vm/MRVMRuntimeCatalog.cpp,0,hit,editor dialogs views runtime operations,43,49,57,263,325,380,69,87,176,171,214,304
+M1,mrmac/vm/MRVMRuntimeDebugger.cpp,0,hit,editor runtime,3,4,33,14,19,262,3,4,122,9,12,206
+M1,mrmac/vm/MRVMRuntimeGlobals.cpp,1,hit,editor dialogs views runtime operations,20,21,27,106,114,163,26,32,74,62,71,138
+M1,mrmac/vm/MRVMRuntimeKv.cpp,1,outside,editor probes dialogs views runtime operations panes,10,10,11,46,46,49,11,11,14,25,25,27
+M1,mrmac/vm/MRVMRuntimeState.cpp,1,outside,editor probes dialogs views runtime operations panes,19,19,23,152,152,229,36,36,76,72,72,117
+M1,mrmac/vm/MRVMSettings.cpp,0,hit,editor dialogs views runtime,14,14,17,86,86,124,31,31,82,68,68,109
+M1,mrmac/vm/MRVMSnippet.cpp,0,miss,runtime,0,1,11,0,13,197,0,3,158,0,8,186
+M1,mrmac/vm/MRVMSystemVariableCatalog.cpp,0,hit,editor probes runtime operations,2,2,2,114,114,114,3,3,4,7,7,7
+M1,mrmac/vm/MRVMSystemVariables.cpp,1,outside,editor probes runtime operations,2,2,20,27,32,697,215,218,624,10,14,497
+M1,mrmac/vm/MRVMValue.cpp,1,outside,editor probes dialogs views runtime operations panes,21,24,37,116,129,384,73,76,322,109,120,434
+M1,mrmac/vm/procedures/MRVMConfigurationProcedures.cpp,0,hit,editor dialogs views runtime,2,2,2,156,156,337,152,152,400,139,139,405
+M1,mrmac/vm/procedures/MRVMEditorProcedures.cpp,0,miss,editor runtime,1,1,1,89,89,363,138,138,372,73,73,313
+M1,mrmac/vm/procedures/MRVMMacroProcedures.cpp,1,outside,editor,2,2,2,49,49,112,27,27,74,47,47,94
+M1,mrmac/vm/procedures/MRVMProcedureExecution.cpp,0,hit,editor dialogs views runtime,2,2,2,15,15,16,9,9,10,8,8,9
+M1,mrmac/vm/procedures/MRVMRuntimeProcedures.cpp,1,outside,editor,2,2,2,20,20,429,42,42,370,17,17,479
+M1,outline/MROutlineFoldProducer.cpp,1,outside,runtime,0,18,51,0,216,906,0,113,864,0,190,1017
+M1,piecetable/MRTextDocument.cpp,1,outside,editor probes dialogs views runtime operations panes,54,64,75,538,599,735,203,268,396,417,493,597
+M1,piecetable/MRTextDocumentDirectLineIndex.cpp,1,outside,editor probes dialogs views runtime operations panes,19,19,20,255,261,294,148,165,224,250,261,307
+M1,piecetable/MRTextDocumentLineIndex.cpp,1,outside,editor probes dialogs views runtime operations panes,74,79,92,665,719,918,332,375,642,579,633,896
+M1,ui/MRBentoBox/MRBentoBox.cpp,0,hit,editor dialogs views runtime panes,18,20,31,54,63,128,7,7,40,173,175,226
+M1,ui/MRBentoBox/MRBentoBoxChrome.cpp,0,hit,editor dialogs views runtime panes,31,31,65,247,258,828,165,181,708,268,281,866
+M1,ui/MRBentoBox/MRBentoBoxDebugger.cpp,0,hit,editor dialogs views runtime,2,3,26,11,14,755,7,8,500,14,19,599
+M1,ui/MRBentoBox/MRBentoBoxDebuggerStatus.cpp,0,miss,runtime,0,9,10,0,87,137,0,35,80,0,46,90
+M1,ui/MRBentoBox/MRBentoBoxDebuggerValues.cpp,1,outside,editor views panes,3,7,25,20,247,656,10,173,508,21,232,623
+M1,ui/MRBentoBox/MRBentoBoxDerivedProjection.cpp,1,outside,editor panes,2,24,39,25,391,916,1,205,806,3,335,936
+M1,ui/MRBentoBox/MRBentoBoxDiagnostics.cpp,0,miss,editor views panes,2,3,26,6,8,522,3,3,446,9,19,551
+M1,ui/MRBentoBox/MRBentoBoxEvents.cpp,0,hit,editor dialogs views runtime panes,5,5,5,192,192,419,199,200,564,295,295,538
+M1,ui/MRBentoBox/MRBentoBoxFileCompare.cpp,0,hit,editor dialogs views runtime panes,29,33,43,455,510,823,212,241,684,369,417,824
+M1,ui/MRBentoBox/MRBentoBoxFileCompareProjection.cpp,1,outside,editor dialogs views runtime panes,15,20,20,214,308,345,104,188,260,196,311,356
+M1,ui/MRBentoBox/MRBentoBoxFileCompareView.cpp,0,miss,editor views,12,12,12,136,136,151,71,72,108,108,109,133
+M1,ui/MRBentoBox/MRBentoBoxGdbDebugger.cpp,1,outside,editor dialogs views runtime panes,3,8,41,10,49,710,4,14,688,10,31,780
+M1,ui/MRBentoBox/MRBentoBoxLayout.cpp,0,hit,editor dialogs views runtime panes,12,12,13,189,189,231,136,136,222,195,195,246
+M1,ui/MRBentoBox/MRBentoBoxOutline.cpp,0,hit,editor dialogs views runtime panes,3,3,6,32,32,204,7,7,206,14,14,214
+M1,ui/MRBentoBox/MRBentoBoxPaneWindow.cpp,0,miss,editor views runtime panes,15,17,19,77,83,89,38,38,74,81,83,99
+M1,ui/MRBentoBox/MRBentoBoxProjection.cpp,0,hit,editor dialogs views runtime panes,19,20,34,225,245,501,118,129,432,204,223,522
+M1,ui/MRBentoBox/MRBentoBoxRoleSupport.cpp,0,hit,editor dialogs views runtime panes,9,9,17,40,40,80,23,23,52,45,45,80
+M1,ui/MRBentoBox/MRBentoPaneFrameView.cpp,0,miss,editor views panes,7,7,12,74,74,109,77,77,114,137,137,172
+M1,ui/MRBentoBox/MRGdbTerminalPane.cpp,0,miss,runtime,0,13,27,0,147,366,0,94,368,0,136,461
+M1,ui/MRBentoHexEditor/MRBentoHexEditor.cpp,0,miss,editor panes,40,43,46,290,305,347,104,120,168,192,210,254
+M1,ui/MRBentoHexEditor/MRHexInspector.cpp,1,outside,editor panes,21,21,21,177,183,185,92,106,128,161,173,187
+M1,ui/MRBentoHexEditor/MRHexStrings.cpp,1,outside,editor panes,3,3,4,24,34,41,25,39,52,32,50,63
+M1,ui/MRBentoHexEditor/MRHexUtf8.cpp,1,outside,editor panes,4,4,4,28,34,34,15,25,30,29,40,42
+M1,ui/MRBentoHexEditor/panes/MRHexPaneProjection.cpp,1,outside,editor panes,18,18,18,162,165,174,110,119,168,208,211,230
+M1,ui/MRBentoHexEditor/panes/MRHexPaneView.cpp,0,miss,editor panes,39,40,45,621,631,920,408,417,838,685,692,1004
+M1,ui/MRBentoHexEditor/panes/MRHexPaneWindow.cpp,0,miss,editor panes,16,17,19,102,106,137,57,61,118,115,123,155
+M1,ui/MREditWindowBlock.cpp,1,outside,editor probes dialogs views runtime operations panes,9,9,10,84,86,113,63,68,140,95,102,156
+M1,ui/MRFileEditor/MRFEBlockIndent.cpp,1,outside,editor operations,3,3,3,84,84,116,55,56,108,79,80,120
+M1,ui/MRFileEditor/MRFEBlockOps.cpp,1,outside,editor probes dialogs views runtime operations panes,23,56,98,206,813,1776,94,360,1186,123,546,1424
+M1,ui/MRFileEditor/MRFileEditor.cpp,0,hit,editor probes dialogs views runtime operations panes,56,57,71,230,243,316,60,66,138,191,200,286
+M1,ui/MRFileEditor/MRFileEditorBlockDrag.cpp,0,hit,editor,1,1,2,62,62,170,34,34,168,63,63,189
+M1,ui/MRFileEditor/MRFileEditorClipboard.cpp,1,outside,editor probes dialogs views runtime operations panes,1,4,7,3,26,70,0,9,56,1,16,75
+M1,ui/MRFileEditor/MRFileEditorCommitSync.cpp,1,outside,editor probes dialogs views runtime operations panes,4,4,4,85,88,98,68,71,94,83,85,94
+M1,ui/MRFileEditor/MRFileEditorEvents.cpp,1,outside,editor probes dialogs views runtime operations panes,12,13,15,239,255,543,193,198,470,206,211,457
+M1,ui/MRFileEditor/MRFileEditorFoldAnalysis.cpp,1,outside,editor probes dialogs views runtime,15,25,27,491,739,1077,273,613,1174,409,766,1232
+M1,ui/MRFileEditor/MRFileEditorFoldCanonicalContext.cpp,0,hit,editor probes dialogs views runtime operations panes,6,6,15,95,95,312,52,52,244,73,73,285
+M1,ui/MRFileEditor/MRFileEditorFoldCodeRules.cpp,0,hit,editor probes dialogs views runtime,6,54,62,33,319,494,34,391,1096,50,696,1219
+M1,ui/MRFileEditor/MRFileEditorFoldLevelOperation.cpp,0,hit,editor probes dialogs views runtime operations panes,3,3,16,16,16,399,7,7,276,11,11,313
+M1,ui/MRFileEditor/MRFileEditorFoldResultAdoption.cpp,0,hit,editor probes dialogs views runtime operations panes,8,8,9,202,202,309,128,128,278,190,190,313
+M1,ui/MRFileEditor/MRFileEditorFoldSelection.cpp,1,outside,editor probes dialogs views runtime,1,1,1,25,188,188,32,256,296,25,279,290
+M1,ui/MRFileEditor/MRFileEditorFoldStructuralRules.cpp,1,outside,editor probes dialogs views runtime,9,25,66,102,198,602,88,182,904,125,263,879
+M1,ui/MRFileEditor/MRFileEditorFoldWarmup.cpp,0,hit,editor probes dialogs views runtime operations panes,4,6,19,29,67,194,19,40,176,27,55,205
+M1,ui/MRFileEditor/MRFileEditorFoldWorker.cpp,0,hit,editor dialogs views runtime,8,8,8,215,215,235,100,102,132,139,139,151
+M1,ui/MRFileEditor/MRFileEditorFormatting.cpp,1,outside,editor operations,4,5,15,34,59,324,12,21,290,23,36,325
+M1,ui/MRFileEditor/MRFileEditorIndent.cpp,1,outside,editor operations,8,9,163,36,43,1703,15,16,2332,24,27,2530
+M1,ui/MRFileEditor/MRFileEditorLineWarmup.cpp,1,outside,editor probes dialogs views runtime operations panes,8,8,8,127,127,163,59,60,110,85,85,126
+M1,ui/MRFileEditor/MRFileEditorMarkers.cpp,1,outside,editor probes dialogs views runtime operations panes,14,16,32,164,187,378,57,67,168,90,104,215
+M1,ui/MRFileEditor/MRFileEditorMouse.cpp,0,hit,editor,5,5,15,181,181,508,63,63,339,127,127,373
+M1,ui/MRFileEditor/MRFileEditorNavigation.cpp,1,outside,editor probes dialogs views runtime operations panes,42,45,58,330,375,511,144,209,358,285,353,506
+M1,ui/MRFileEditor/MRFileEditorSave.cpp,1,outside,editor probes dialogs views runtime operations panes,15,16,21,290,312,436,157,196,358,268,295,448
+M1,ui/MRFileEditor/MRFileEditorSyntaxDrawing.cpp,1,outside,editor dialogs views runtime,9,9,11,299,299,415,269,270,424,297,297,425
+M1,ui/MRFileEditor/MRFileEditorSyntaxWarmup.cpp,1,outside,editor probes dialogs views runtime operations panes,16,16,16,384,384,439,229,229,334,303,303,356
+M1,ui/MRFileEditor/MRFileEditorTextEditing.cpp,1,outside,editor probes dialogs views runtime operations panes,10,10,34,118,119,698,41,48,478,82,87,556
+M1,ui/MRFileEditor/MRFileEditorViewState.cpp,1,outside,editor probes dialogs views runtime operations panes,29,30,37,215,225,290,101,106,148,172,177,218
+M1,ui/MRFileEditor/MRFileEditorViewport.cpp,1,outside,editor probes dialogs views runtime operations panes,43,43,56,608,621,824,408,422,760,567,579,887
+M1,ui/MRFileEditor/MRFileEditorWarmup.cpp,0,hit,editor probes dialogs views runtime operations panes,14,14,15,97,97,104,44,45,56,67,67,74
+M1,ui/MRFileEditor/MRFileEditorWidthWarmup.cpp,1,outside,editor probes dialogs views runtime operations panes,11,11,11,184,184,185,116,118,160,166,166,173
+M1,ui/MRFileEditor/MRMiniMap.cpp,1,outside,editor probes dialogs views runtime operations panes,44,44,46,952,961,1129,600,616,974,891,904,1135
+M1,ui/MRFileEditor/MRMiniMapOverlay.cpp,1,outside,editor views,8,8,8,215,215,242,78,78,130,107,107,145
+M1,ui/MRFileEditor/MRTextFormatting.cpp,1,outside,editor operations,3,4,6,39,71,86,20,37,46,31,52,64
+M1,ui/MRFileEditor/MRTextViewport.cpp,0,hit,editor probes dialogs views runtime operations panes,21,21,21,290,290,315,158,159,208,169,169,202
+M1,ui/MRFrame.cpp,0,hit,editor probes dialogs views runtime operations panes,24,24,45,261,261,692,173,173,552,278,278,673
+M1,ui/MRHelpSystem.cpp,0,hit,editor dialogs views runtime,18,22,25,115,139,213,28,39,112,87,106,177
+M1,ui/MRMenuBar.cpp,0,hit,editor dialogs views runtime,22,22,54,383,383,863,236,236,628,342,342,777
+M1,ui/MRMenuBarDrawing.cpp,0,hit,editor dialogs views runtime,10,10,14,169,172,235,82,83,129,126,128,167
+M1,ui/MRMessageLineController.cpp,0,hit,editor dialogs views runtime operations panes,35,35,41,266,266,384,93,96,176,172,172,258
+M1,ui/MRPerformancePanel.cpp,0,hit,editor dialogs views runtime,12,12,27,161,161,535,44,44,324,89,89,324
+M1,ui/MRSidekickEditing.cpp,0,miss,runtime,0,4,21,0,29,197,0,5,80,0,13,124
+M1,ui/MRSidekickEditor.cpp,0,hit,editor probes dialogs views runtime operations panes,3,7,24,7,32,384,6,12,332,19,42,386
+M1,ui/MRSidekickLayout.cpp,0,miss,runtime,0,3,9,0,36,242,0,10,176,0,17,210
+M1,ui/MRSnippet.cpp,0,hit,editor runtime,4,9,39,17,34,539,13,18,362,28,47,425
+M1,ui/MRSyntax.cpp,1,outside,editor probes dialogs views runtime,10,81,135,125,1623,4288,132,1315,4104,166,2039,4665
+M1,ui/MRSyntaxBasic.cpp,0,miss,editor probes,8,9,10,123,133,177,110,122,222,152,162,219
+M1,ui/MRSyntaxBasicBlocks.cpp,0,miss,editor probes,10,10,10,68,73,90,45,52,80,76,82,100
+M1,ui/MRWindowLayout.cpp,0,hit,editor probes dialogs views runtime operations panes,12,12,52,137,137,658,50,50,370,78,78,469
+M1,ui/MRWindowSupport.cpp,1,outside,editor probes dialogs views runtime operations panes,30,30,49,331,331,609,154,158,406,264,266,543
+M1,ui/syntax/MRSyntaxClassification.cpp,1,outside,editor probes dialogs views runtime operations panes,6,30,30,64,634,906,118,442,1234,226,757,1342
+M1,ui/syntax/MRSyntaxMetadata.cpp,0,hit,editor dialogs views runtime,3,3,3,22,24,156,76,78,144,8,9,75
+M1,ui/syntax/MRSyntaxTokenRuns.cpp,0,miss,probes,0,1,3,0,14,28,0,5,10,0,9,16
+M1,ui/syntax/MRSyntaxXmlNucleus.cpp,0,miss,probes,0,7,19,0,40,288,0,17,234,0,56,310
+M1,ui/widgets/MRColumnListView.cpp,1,outside,editor dialogs,10,10,24,62,62,274,17,17,234,48,48,306
+M1,ui/widgets/MRDropList.cpp,0,hit,editor dialogs views runtime panes,16,16,48,74,74,453,21,21,290,59,59,405
+M1,ui/widgets/MRNumericSlider.cpp,0,miss,editor dialogs,21,21,30,149,149,273,69,69,182,130,130,231
+M1,ui/widgets/MRScopedHistoryUI.cpp,0,miss,editor dialogs,25,26,42,249,259,515,119,123,360,208,212,468
+M1,ui/widgets/MRSpinner.cpp,0,miss,editor dialogs,13,13,19,79,79,156,32,32,112,63,63,136
+N150,app/MRAppState.cpp,0,hit,editor dialogs views runtime,4,4,5,188,188,194,219,219,288,195,195,213
+N150,app/MRCommandRouter.cpp,1,outside,editor dialogs views,14,16,117,169,210,2274,194,204,1644,134,150,1802
+N150,app/MRDebuggerCommandRoute.cpp,0,hit,editor dialogs views runtime,3,3,7,21,21,148,21,21,132,27,27,160
+N150,app/MREditorApp.cpp,1,outside,editor dialogs views runtime,20,22,28,284,290,498,164,165,372,235,238,400
+N150,app/MREditorAppMacroRecording.cpp,1,outside,editor dialogs views runtime,5,5,21,20,20,331,13,13,154,21,21,220
+N150,app/MREditorAppPresentation.cpp,1,outside,editor dialogs views runtime,19,19,24,368,372,509,126,128,282,207,210,337
+N150,app/MREditorAppStartup.cpp,1,outside,editor dialogs views runtime,21,21,28,294,294,585,108,108,356,226,226,497
+N150,app/MRFunctionKeyBindings.cpp,0,hit,editor dialogs views runtime,12,12,15,231,231,356,97,97,232,133,133,255
+N150,app/MRLibraryReference.cpp,0,miss,runtime,0,1,14,0,4,222,0,2,222,0,4,314
+N150,app/MRMacroDebuggerCommandRoute.cpp,0,miss,runtime,0,1,7,0,8,59,0,8,56,0,12,70
+N150,app/MRMenuFactory.cpp,0,hit,editor dialogs views runtime,14,14,15,46,46,56,1,1,6,16,16,22
+N150,app/MRPrivilegedFileBroker.cpp,0,hit,editor probes dialogs views runtime operations panes,4,4,35,34,34,662,5,6,476,19,19,809
+N150,app/MRRuntimeScheduler.cpp,1,outside,editor,13,13,23,175,175,381,68,68,216,116,116,253
+N150,app/MRRuntimeTimerSource.cpp,0,hit,editor,3,3,3,11,11,11,2,2,4,7,7,8
+N150,app/MRUpdate.cpp,0,hit,editor dialogs views runtime,17,17,46,131,131,585,40,40,468,123,123,650
+N150,app/MRUpdateInstall.cpp,0,miss,runtime,0,1,47,0,9,682,0,1,469,0,3,690
+N150,app/MRVersion.cpp,0,hit,editor probes dialogs views runtime operations panes,6,6,12,29,29,47,5,5,8,14,14,22
+N150,app/commands/MRBentoWorkspaceCodec.cpp,0,miss,runtime,0,6,16,0,62,283,0,40,338,0,74,413
+N150,app/commands/MRBuildCommands.cpp,0,miss,runtime,0,1,1,0,3,5,0,1,4,0,4,6
+N150,app/commands/MRExternalCommand.cpp,0,hit,editor probes dialogs views runtime,3,14,22,83,207,388,33,97,274,73,195,406
+N150,app/commands/MRLogViewer.cpp,1,outside,editor dialogs,1,1,23,8,8,464,1,1,266,3,3,462
+N150,app/commands/MRVirtualDesktopCommands.cpp,0,hit,editor dialogs views runtime,8,8,15,63,63,114,36,37,82,54,54,106
+N150,app/commands/MRWindowCommands.cpp,0,hit,editor probes dialogs views runtime operations panes,26,27,45,180,187,428,64,71,234,132,141,321
+N150,app/commands/MRWindowFileOperations.cpp,0,hit,editor dialogs views runtime,8,14,35,77,124,629,22,43,410,50,89,506
+N150,app/commands/MRWindowRuntimeState.cpp,1,hit,editor probes dialogs views runtime operations panes,7,7,9,39,39,61,6,6,18,19,19,41
+N150,app/commands/MRWorkspaceCommands.cpp,1,outside,editor dialogs views runtime,2,2,31,30,30,744,6,6,472,11,11,567
+N150,app/commands/MRWorkspaceRuntime.cpp,0,hit,editor probes dialogs views runtime operations panes,6,6,11,44,47,169,21,22,124,39,40,161
+N150,app/export/MRPdfTextExporter.cpp,1,outside,editor dialogs operations,1,10,10,16,210,268,9,81,152,17,151,194
+N150,app/router/MRCommandRouterGit.cpp,0,hit,editor dialogs views runtime,5,5,6,57,57,83,18,19,38,37,37,49
+N150,app/router/MRCommandRouterPdf.cpp,0,miss,editor dialogs,3,3,11,37,37,234,9,9,115,22,22,158
+N150,app/router/MRCommandRouterSearch.cpp,1,outside,editor dialogs views,10,10,32,241,241,838,56,57,437,87,87,570
+N150,app/router/MRCommandRouterSearchCore.cpp,1,outside,editor dialogs operations,19,19,29,203,203,387,70,73,214,220,222,482
+N150,app/router/MRCommandRouterSearchDialogs.cpp,1,outside,editor dialogs,1,1,9,12,12,236,4,4,76,8,8,108
+N150,app/router/MRCommandRouterSearchMultiFile.cpp,1,hit,editor dialogs views runtime,17,17,27,206,209,353,67,70,144,122,126,212
+N150,app/router/MRCommandRouterSearchMultiFileCollect.cpp,1,outside,editor operations,11,11,11,196,200,275,81,85,164,148,150,251
+N150,app/router/MRCommandRouterSearchMultiFileDialog.cpp,0,miss,editor dialogs,52,52,56,1071,1071,1240,242,246,522,449,452,678
+N150,app/router/MRCommandRouterSearchMultiFileReplaceAllDialog.cpp,0,miss,editor dialogs,11,11,19,98,98,251,38,39,138,76,77,173
+N150,app/router/MRCommandRouterSearchMultiFileSession.cpp,0,miss,editor dialogs operations,16,16,25,192,192,458,76,76,292,147,147,405
+N150,app/router/MRCommandRouterSearchState.cpp,1,hit,editor dialogs views,9,9,16,68,68,141,3,3,40,15,15,74
+N150,app/router/MRCommandRouterText.cpp,0,miss,editor dialogs,4,4,23,42,42,240,20,20,148,30,30,206
+N150,app/services/MRGdbMi.cpp,0,miss,runtime,0,1,17,0,12,245,0,11,194,0,6,223
+N150,app/services/MRGdbSession.cpp,1,outside,runtime panes,0,6,64,0,14,1311,0,4,847,0,25,1076
+N150,app/services/MRWorkspaceServiceContext.cpp,0,miss,probes,0,14,26,0,156,407,0,65,242,0,108,308
+N150,app/utils/MRFileIOUtils.cpp,1,outside,editor probes dialogs views runtime operations panes,19,20,24,223,249,336,134,166,212,213,240,291
+N150,app/utils/MRStringUtils.cpp,0,hit,editor probes dialogs views runtime operations panes,4,4,4,27,29,37,17,18,38,29,30,46
+N150,config/settings/MRSettingsAssignmentParsing.cpp,1,outside,editor dialogs views runtime,31,31,41,283,283,508,126,126,400,250,250,492
+N150,config/settings/MRSettingsAssignments.cpp,0,hit,editor dialogs views runtime,2,2,2,609,609,719,390,390,644,661,661,891
+N150,config/settings/MRSettingsAutoexec.cpp,0,hit,editor dialogs views runtime,3,3,8,15,15,65,0,0,24,3,3,36
+N150,config/settings/MRSettingsCompilerProfiles.cpp,1,outside,editor probes dialogs views runtime,4,38,54,28,452,787,9,224,622,17,401,818
+N150,config/settings/MRSettingsEditFormat.cpp,1,outside,editor probes dialogs views runtime operations panes,12,12,16,151,151,255,69,71,190,120,120,250
+N150,config/settings/MRSettingsEditProfiles.cpp,1,outside,editor probes dialogs views runtime operations panes,9,9,17,111,111,319,27,28,266,46,47,313
+N150,config/settings/MRSettingsEditSetup.cpp,1,outside,editor probes dialogs views runtime operations panes,41,42,60,641,652,787,440,460,758,583,609,880
+N150,config/settings/MRSettingsHeroMessages.cpp,0,hit,editor dialogs views runtime,5,5,5,43,43,50,15,15,30,32,32,43
+N150,config/settings/MRSettingsHistory.cpp,0,hit,editor dialogs views runtime,59,60,70,389,395,476,108,112,214,219,226,313
+N150,config/settings/MRSettingsKeymapProfiles.cpp,0,hit,editor dialogs views runtime,9,9,10,92,92,108,37,37,62,52,52,75
+N150,config/settings/MRSettingsNormalize.cpp,1,outside,editor dialogs views runtime,2,2,4,51,51,117,28,28,84,42,42,103
+N150,config/settings/MRSettingsPaths.cpp,0,hit,editor probes dialogs views runtime operations panes,44,44,51,339,341,419,132,137,302,302,307,460
+N150,config/settings/MRSettingsRuntime.cpp,1,outside,editor probes dialogs views runtime,9,9,13,71,71,123,20,22,78,48,49,111
+N150,config/settings/MRSettingsRuntimeState.cpp,1,hit,editor probes dialogs views runtime operations panes,114,114,116,793,793,823,201,203,384,442,443,592
+N150,config/settings/MRSettingsSnapshotAssignments.cpp,1,outside,editor dialogs views runtime,1,1,3,491,491,632,369,369,654,618,618,868
+N150,config/settings/MRSettingsSnapshotIO.cpp,1,outside,editor dialogs views runtime,37,37,40,507,507,665,139,139,310,216,216,377
+N150,config/settings/MRSettingsSourceModel.cpp,1,outside,editor probes dialogs views runtime,13,13,17,155,208,266,92,123,190,154,201,250
+N150,config/settings/MRSettingsStorage.cpp,0,hit,editor probes dialogs views runtime,7,7,12,21,21,36,0,0,0,7,7,12
+N150,config/settings/MRSettingsStructuredStorage.cpp,1,outside,editor probes dialogs views runtime operations panes,52,55,59,380,408,476,47,54,102,127,136,195
+N150,config/settings/MRSettingsThemeFiles.cpp,1,outside,editor dialogs views runtime,20,20,23,239,239,285,83,83,188,164,164,265
+N150,config/settings/MRSettingsThemesProfiles.cpp,1,outside,editor probes dialogs views runtime operations panes,25,25,34,180,180,434,88,88,406,126,126,569
+N150,config/settings/MRSettingsWindowColorParsing.cpp,0,hit,editor dialogs views runtime,3,3,4,39,39,51,26,26,50,50,50,66
+N150,coprocessor/MRCoprocessor.cpp,0,hit,editor probes dialogs views runtime operations panes,22,22,31,266,266,479,57,58,188,121,121,247
+N150,coprocessor/MRCoprocessorBentoDispatch.cpp,0,miss,runtime,0,4,4,0,39,56,0,14,34,0,20,34
+N150,coprocessor/MRCoprocessorDeferredPlayback.cpp,1,outside,runtime,0,36,54,0,353,612,0,115,404,0,219,483
+N150,coprocessor/MRCoprocessorDispatch.cpp,1,outside,editor dialogs views runtime,15,15,42,218,220,849,153,158,722,235,237,904
+N150,coprocessor/MRCoprocessorTelemetry.cpp,0,hit,editor probes dialogs views runtime operations panes,13,13,15,254,254,364,95,97,208,155,155,243
+N150,coprocessor/MRCoprocessorWorkerLifecycle.cpp,1,outside,editor probes dialogs views runtime operations panes,10,10,12,233,234,286,79,81,134,106,107,152
+N150,coprocessor/MRPerformance.cpp,0,hit,editor dialogs views runtime,30,30,32,252,254,288,67,73,126,132,135,176
+N150,derivedstate/MRFoldingDerivedState.cpp,1,outside,editor probes dialogs views runtime operations panes,31,31,67,173,173,524,77,77,454,174,174,602
+N150,derivedstate/MRMiniMapDerivedState.cpp,0,hit,editor probes dialogs views runtime operations panes,9,9,10,30,30,35,2,2,8,16,16,25
+N150,derivedstate/MRSyntaxDerivedState.cpp,1,outside,editor probes dialogs views runtime operations panes,19,19,19,91,91,97,29,30,38,60,61,67
+N150,dialogs/MRAbout.cpp,0,miss,editor dialogs,20,20,36,194,194,411,62,62,206,127,127,297
+N150,dialogs/MRAcquireDialog.cpp,0,miss,editor dialogs,21,21,37,180,180,456,58,58,300,143,143,390
+N150,dialogs/MRColorSetup.cpp,0,miss,editor dialogs,27,27,37,223,223,420,84,84,220,155,155,287
+N150,dialogs/MRCompilerProfiles.cpp,0,miss,editor dialogs,14,14,49,173,173,710,36,36,338,82,82,445
+N150,dialogs/MRDirtyGating.cpp,0,miss,dialogs,0,5,14,0,71,246,0,26,150,0,46,184
+N150,dialogs/MRFileInformation.cpp,0,miss,editor dialogs,18,18,18,195,195,256,105,107,223,196,198,280
+N150,dialogs/MRKeymapManager.cpp,1,outside,editor dialogs,38,38,150,269,269,1529,58,58,784,146,146,1088
+N150,dialogs/MRMacroFile.cpp,1,outside,editor dialogs,20,21,63,193,202,885,59,60,522,130,133,693
+N150,dialogs/MRPdfExportDialog.cpp,0,miss,editor dialogs,14,14,24,164,164,291,35,35,168,92,92,228
+N150,dialogs/MRWindowList.cpp,0,hit,editor probes dialogs views runtime operations panes,35,37,63,426,462,1018,168,194,698,356,388,890
+N150,dialogs/extensions/MRFileExtensionEditorSettings.cpp,0,miss,editor dialogs,33,33,49,405,405,609,116,116,322,280,280,467
+N150,dialogs/extensions/MRFileExtensionProfileDrafts.cpp,0,miss,editor dialogs,21,21,34,286,286,671,164,164,584,312,312,717
+N150,dialogs/extensions/MRFileExtensionProfileSelection.cpp,0,miss,editor dialogs,2,2,4,22,22,38,10,10,38,22,22,45
+N150,dialogs/extensions/MRFileExtensionProfiles.cpp,0,miss,editor dialogs,43,43,72,340,340,713,96,96,384,210,210,519
+N150,dialogs/setup/MRSetup.cpp,0,miss,editor dialogs,1,1,1,28,28,31,18,18,20,9,9,11
+N150,dialogs/setup/MRSetupBackups.cpp,0,miss,editor dialogs,34,34,45,309,309,501,99,99,290,201,201,368
+N150,dialogs/setup/MRSetupCommon.cpp,0,hit,editor dialogs,56,56,68,473,473,639,236,237,440,394,394,590
+N150,dialogs/setup/MRSetupLiveLogs.cpp,0,miss,editor dialogs,7,7,8,127,127,174,51,51,128,103,103,158
+N150,dialogs/setup/MRSetupPaths.cpp,0,miss,editor dialogs,36,36,57,330,330,727,84,84,298,181,181,401
+N150,dialogs/setup/MRSetupSections.cpp,0,miss,editor dialogs,3,3,15,66,66,287,15,15,158,20,20,198
+N150,dialogs/setup/MRSetupUserInterface.cpp,0,miss,editor dialogs,31,31,33,559,559,748,184,184,420,301,301,478
+N150,diff/MRMyersDiff.cpp,1,outside,editor views runtime panes,4,6,7,64,200,217,35,166,188,64,216,228
+N150,keymap/MRKeymapActionCatalog.cpp,1,outside,editor probes,3,3,6,25,25,34,2,2,4,7,7,11
+N150,keymap/MRKeymapContext.cpp,0,miss,editor runtime,2,3,3,12,17,18,5,9,10,6,11,12
+N150,keymap/MRKeymapProfile.cpp,1,outside,editor probes dialogs views runtime,15,23,38,174,268,599,107,170,420,163,263,510
+N150,keymap/MRKeymapResolver.cpp,1,outside,editor probes dialogs views runtime,8,9,9,70,102,104,26,52,66,43,76,80
+N150,keymap/MRKeymapSequence.cpp,1,outside,editor probes,3,3,3,37,37,39,22,22,36,37,37,47
+N150,keymap/MRKeymapToken.cpp,1,outside,editor probes dialogs,8,9,9,106,111,125,74,74,102,112,113,132
+N150,keymap/MRKeymapTrie.cpp,1,outside,editor probes dialogs views runtime,3,3,4,73,75,79,32,37,50,48,52,64
+N150,mr.cpp,0,hit,editor,2,2,2,61,61,81,23,23,44,32,32,49
+N150,mrmac/MRMacroExecutionSession.cpp,0,hit,editor runtime,9,9,22,57,57,190,13,13,96,29,29,112
+N150,mrmac/MRMacroRunner.cpp,1,outside,editor dialogs views runtime,25,26,41,253,320,734,110,113,466,206,213,604
+N150,mrmac/MRVM.cpp,1,outside,editor probes dialogs views runtime operations panes,20,27,38,155,192,321,43,50,154,113,134,243
+N150,mrmac/MRVMDebugSession.cpp,0,miss,runtime,0,17,36,0,160,560,0,47,346,0,124,463
+N150,mrmac/MRVMDebugValues.cpp,0,miss,runtime,0,4,10,0,40,361,0,15,204,0,30,284
+N150,mrmac/mrmac.c,1,outside,editor probes dialogs views runtime operations,91,110,122,1222,1788,2699,505,850,1543,1112,1716,2509
+N150,mrmac/ui/conventional/MRVMDeferredUi.cpp,0,hit,editor runtime,7,7,29,59,59,819,75,75,808,113,113,1059
+N150,mrmac/ui/conventional/MRVMEditor.cpp,0,hit,editor runtime,1,2,54,5,14,190,2,5,34,5,12,92
+N150,mrmac/ui/conventional/MRVMEditorOperations.cpp,1,outside,editor probes dialogs views runtime operations,12,19,75,76,129,703,22,54,472,58,112,689
+N150,mrmac/ui/conventional/MRVMEditorState.cpp,1,outside,editor probes dialogs views runtime operations,19,30,59,84,282,736,23,159,530,60,271,770
+N150,mrmac/ui/conventional/MRVMMacroDialogRuntime.cpp,0,hit,editor,17,17,44,129,129,621,33,33,240,80,80,372
+N150,mrmac/ui/conventional/MRVMScreen.cpp,1,outside,editor dialogs views runtime,18,20,52,153,163,568,71,76,294,118,122,422
+N150,mrmac/ui/conventional/MRVMScreenState.cpp,1,outside,editor dialogs views runtime,41,43,60,350,366,663,176,181,572,293,303,688
+N150,mrmac/ui/conventional/MRVMUiStateRuntime.cpp,0,miss,editor dialogs runtime,2,8,11,17,61,155,4,12,92,8,27,124
+N150,mrmac/ui/modeless/MRMacroModelessCanvas.cpp,1,outside,editor,9,9,9,103,103,104,68,68,94,101,101,108
+N150,mrmac/ui/modeless/MRMacroModelessControls.cpp,0,miss,editor,58,58,70,334,334,484,103,103,254,260,260,396
+N150,mrmac/ui/modeless/MRMacroModelessUi.cpp,1,outside,editor dialogs views runtime,42,42,72,514,514,846,219,219,562,421,421,786
+N150,mrmac/ui/modeless/MRMacroUiCollections.cpp,1,outside,editor,55,55,61,454,454,585,214,214,378,391,391,533
+N150,mrmac/ui/modeless/MRVMMacroModelessProcedures.cpp,0,hit,editor,8,8,8,522,522,742,337,337,822,742,742,1140
+N150,mrmac/ui/modeless/MRVMModelessUiRuntime.cpp,1,outside,editor,28,28,29,413,413,449,138,138,262,275,275,372
+N150,mrmac/ui/modeless/MRVMModelessUiStorage.cpp,1,outside,editor,51,51,53,378,378,409,67,67,108,161,161,203
+N150,mrmac/ui/modeless/MRVMModelessWindowRuntime.cpp,1,outside,editor,45,45,60,620,620,788,216,216,468,438,438,688
+N150,mrmac/vm/MRVMBytecodeExecution.cpp,1,outside,editor dialogs views runtime operations,12,12,13,332,371,730,194,226,538,335,366,722
+N150,mrmac/vm/MRVMDebugExecution.cpp,0,hit,editor dialogs views runtime operations,3,14,32,16,213,700,6,49,384,41,129,513
+N150,mrmac/vm/MRVMDelayRuntime.cpp,0,hit,editor dialogs views runtime operations,3,3,8,20,20,61,0,0,28,18,18,60
+N150,mrmac/vm/MRVMExecSessions.cpp,1,outside,editor runtime operations,67,69,89,453,489,700,84,92,300,223,239,502
+N150,mrmac/vm/MRVMExecutionRuntime.cpp,0,hit,editor runtime,1,3,13,3,66,188,2,13,50,3,12,66
+N150,mrmac/vm/MRVMHash.cpp,1,outside,editor probes dialogs views runtime operations panes,27,27,30,193,193,244,60,60,122,126,126,183
+N150,mrmac/vm/MRVMIntrinsics.cpp,1,outside,editor dialogs views runtime operations,4,4,5,49,65,501,84,91,558,49,66,656
+N150,mrmac/vm/MRVMKeymapRuntime.cpp,0,hit,editor,3,3,22,8,8,409,2,2,230,6,6,279
+N150,mrmac/vm/MRVMMacroLoading.cpp,0,hit,editor runtime,4,8,12,101,169,367,41,65,232,90,142,314
+N150,mrmac/vm/MRVMMacroRuntime.cpp,1,outside,editor dialogs views runtime operations,31,31,82,228,228,797,85,85,510,178,178,667
+N150,mrmac/vm/MRVMMacroSpecRuntime.cpp,0,hit,editor runtime,5,5,7,44,44,70,8,8,36,20,20,55
+N150,mrmac/vm/MRVMProcedureCatalog.cpp,0,hit,editor dialogs views runtime,3,3,3,348,348,369,215,215,358,164,164,185
+N150,mrmac/vm/MRVMProcessRuntime.cpp,0,hit,editor probes dialogs views runtime operations panes,11,11,29,93,93,512,23,23,356,49,49,549
+N150,mrmac/vm/MRVMProfile.cpp,0,hit,editor probes runtime,17,18,18,394,423,451,343,401,570,536,569,643
+N150,mrmac/vm/MRVMRuntimeCatalog.cpp,0,hit,editor dialogs views runtime operations,43,49,57,263,325,380,65,83,168,171,214,304
+N150,mrmac/vm/MRVMRuntimeDebugger.cpp,0,hit,editor runtime,3,4,33,14,19,262,3,4,122,9,12,206
+N150,mrmac/vm/MRVMRuntimeGlobals.cpp,1,hit,editor dialogs views runtime operations,20,21,27,106,114,163,24,30,72,62,71,138
+N150,mrmac/vm/MRVMRuntimeKv.cpp,1,outside,editor probes dialogs views runtime operations panes,10,10,11,46,46,49,11,11,14,25,25,27
+N150,mrmac/vm/MRVMRuntimeState.cpp,1,outside,editor probes dialogs views runtime operations panes,19,19,23,152,152,229,36,36,76,72,72,117
+N150,mrmac/vm/MRVMSettings.cpp,0,hit,editor dialogs views runtime,14,14,17,86,86,124,31,31,82,68,68,109
+N150,mrmac/vm/MRVMSnippet.cpp,0,miss,runtime,0,1,11,0,13,197,0,2,156,0,8,186
+N150,mrmac/vm/MRVMSystemVariableCatalog.cpp,0,hit,editor probes runtime operations,2,2,2,114,114,114,3,3,4,7,7,7
+N150,mrmac/vm/MRVMSystemVariables.cpp,1,outside,editor probes runtime operations,2,2,20,27,32,697,215,218,624,10,14,497
+N150,mrmac/vm/MRVMValue.cpp,1,outside,editor probes dialogs views runtime operations panes,21,24,37,116,129,384,73,76,322,109,120,434
+N150,mrmac/vm/procedures/MRVMConfigurationProcedures.cpp,0,hit,editor dialogs views runtime,2,2,2,156,156,337,152,152,396,139,139,405
+N150,mrmac/vm/procedures/MRVMEditorProcedures.cpp,0,miss,editor runtime,1,1,1,89,89,363,138,138,372,73,73,313
+N150,mrmac/vm/procedures/MRVMMacroProcedures.cpp,1,outside,editor,2,2,2,49,49,112,27,27,74,47,47,94
+N150,mrmac/vm/procedures/MRVMProcedureExecution.cpp,0,hit,editor dialogs views runtime,2,2,2,15,15,16,9,9,10,8,8,9
+N150,mrmac/vm/procedures/MRVMRuntimeProcedures.cpp,1,outside,editor,2,2,2,20,20,429,42,42,370,17,17,486
+N150,outline/MROutlineFoldProducer.cpp,1,outside,runtime,0,18,51,0,216,906,0,113,864,0,190,1017
+N150,piecetable/MRTextDocument.cpp,1,outside,editor probes dialogs views runtime operations panes,54,66,77,537,617,754,202,273,410,417,507,620
+N150,piecetable/MRTextDocumentDirectLineIndex.cpp,1,outside,editor probes dialogs views runtime operations panes,19,19,20,250,256,289,134,154,210,219,231,276
+N150,piecetable/MRTextDocumentLineIndex.cpp,1,outside,editor probes dialogs views runtime operations panes,74,79,92,665,719,918,332,375,642,579,633,896
+N150,ui/MRBentoBox/MRBentoBox.cpp,0,hit,editor dialogs views runtime panes,18,20,31,54,63,128,7,7,40,173,175,226
+N150,ui/MRBentoBox/MRBentoBoxChrome.cpp,0,hit,editor dialogs views runtime panes,31,31,65,247,258,828,165,181,708,268,281,866
+N150,ui/MRBentoBox/MRBentoBoxDebugger.cpp,0,hit,editor dialogs views runtime,2,3,26,11,14,755,7,8,500,14,19,599
+N150,ui/MRBentoBox/MRBentoBoxDebuggerStatus.cpp,0,miss,runtime,0,9,10,0,87,137,0,35,80,0,46,90
+N150,ui/MRBentoBox/MRBentoBoxDebuggerValues.cpp,1,outside,editor views panes,3,7,25,20,246,656,9,168,498,21,232,623
+N150,ui/MRBentoBox/MRBentoBoxDerivedProjection.cpp,1,outside,editor panes,2,24,39,25,391,916,1,205,806,3,335,936
+N150,ui/MRBentoBox/MRBentoBoxDiagnostics.cpp,0,miss,editor views panes,2,3,26,6,8,522,3,3,442,9,19,551
+N150,ui/MRBentoBox/MRBentoBoxEvents.cpp,0,hit,editor dialogs views runtime panes,5,5,5,189,189,419,197,198,558,295,295,538
+N150,ui/MRBentoBox/MRBentoBoxFileCompare.cpp,0,hit,editor dialogs views runtime panes,29,33,43,455,510,823,212,242,684,369,417,824
+N150,ui/MRBentoBox/MRBentoBoxFileCompareProjection.cpp,1,outside,editor dialogs views runtime panes,15,20,20,214,308,345,104,188,260,196,311,356
+N150,ui/MRBentoBox/MRBentoBoxFileCompareView.cpp,0,miss,editor views,12,12,12,136,136,151,71,72,108,108,109,133
+N150,ui/MRBentoBox/MRBentoBoxGdbDebugger.cpp,1,outside,editor dialogs views runtime panes,3,8,41,10,49,710,4,13,670,10,31,780
+N150,ui/MRBentoBox/MRBentoBoxLayout.cpp,0,hit,editor dialogs views runtime panes,12,12,13,189,189,231,136,136,222,195,195,246
+N150,ui/MRBentoBox/MRBentoBoxOutline.cpp,0,hit,editor dialogs views runtime panes,3,3,6,32,32,204,7,7,204,14,14,214
+N150,ui/MRBentoBox/MRBentoBoxPaneWindow.cpp,0,miss,editor views runtime panes,15,17,19,76,82,89,38,38,74,81,83,99
+N150,ui/MRBentoBox/MRBentoBoxProjection.cpp,0,hit,editor dialogs views runtime panes,19,20,34,225,245,501,118,129,432,204,223,522
+N150,ui/MRBentoBox/MRBentoBoxRoleSupport.cpp,0,hit,editor dialogs views runtime panes,9,9,17,40,40,80,23,23,52,45,45,80
+N150,ui/MRBentoBox/MRBentoPaneFrameView.cpp,0,miss,editor views panes,7,7,12,74,74,109,77,77,114,137,137,172
+N150,ui/MRBentoBox/MRGdbTerminalPane.cpp,0,miss,runtime,0,13,27,0,147,366,0,94,368,0,136,461
+N150,ui/MRBentoHexEditor/MRBentoHexEditor.cpp,0,miss,editor panes,40,43,46,290,305,347,104,120,168,192,210,254
+N150,ui/MRBentoHexEditor/MRHexInspector.cpp,1,outside,editor panes,21,21,21,177,183,185,92,106,128,161,173,187
+N150,ui/MRBentoHexEditor/MRHexStrings.cpp,1,outside,editor panes,3,3,4,24,34,41,25,39,52,32,50,63
+N150,ui/MRBentoHexEditor/MRHexUtf8.cpp,1,outside,editor panes,4,4,4,28,34,34,15,25,30,29,40,42
+N150,ui/MRBentoHexEditor/panes/MRHexPaneProjection.cpp,1,outside,editor panes,18,18,18,162,165,174,110,119,168,208,211,230
+N150,ui/MRBentoHexEditor/panes/MRHexPaneView.cpp,0,miss,editor panes,39,40,45,621,631,920,406,415,834,685,692,1004
+N150,ui/MRBentoHexEditor/panes/MRHexPaneWindow.cpp,0,miss,editor panes,16,17,19,102,106,137,57,61,118,115,123,155
+N150,ui/MREditWindowBlock.cpp,1,outside,editor probes dialogs views runtime operations panes,9,9,10,84,86,113,63,68,140,95,102,156
+N150,ui/MRFileEditor/MRFEBlockIndent.cpp,1,outside,editor operations,3,3,3,83,83,116,51,52,102,79,80,120
+N150,ui/MRFileEditor/MRFEBlockOps.cpp,1,outside,editor probes dialogs views runtime operations panes,23,56,98,206,813,1776,94,359,1184,123,546,1424
+N150,ui/MRFileEditor/MRFileEditor.cpp,0,hit,editor probes dialogs views runtime operations panes,56,57,71,230,243,316,60,66,138,191,200,286
+N150,ui/MRFileEditor/MRFileEditorBlockDrag.cpp,0,hit,editor,1,1,2,62,62,170,34,34,168,63,63,189
+N150,ui/MRFileEditor/MRFileEditorClipboard.cpp,1,outside,editor probes dialogs views runtime operations panes,1,4,7,3,26,70,0,9,56,1,16,75
+N150,ui/MRFileEditor/MRFileEditorCommitSync.cpp,1,outside,editor probes dialogs views runtime operations panes,4,4,4,85,88,98,68,71,94,83,85,94
+N150,ui/MRFileEditor/MRFileEditorEvents.cpp,1,outside,editor probes dialogs views runtime operations panes,12,13,15,239,255,543,193,198,470,206,211,457
+N150,ui/MRFileEditor/MRFileEditorFoldAnalysis.cpp,1,outside,editor probes dialogs views runtime,15,25,27,489,735,1077,273,613,1174,409,766,1232
+N150,ui/MRFileEditor/MRFileEditorFoldCanonicalContext.cpp,0,hit,editor probes dialogs views runtime operations panes,6,6,15,95,95,312,52,52,242,73,73,285
+N150,ui/MRFileEditor/MRFileEditorFoldCodeRules.cpp,0,hit,editor probes dialogs views runtime,6,54,62,33,316,494,34,391,1096,50,696,1219
+N150,ui/MRFileEditor/MRFileEditorFoldLevelOperation.cpp,0,hit,editor probes dialogs views runtime operations panes,3,3,16,16,16,399,7,7,274,11,11,313
+N150,ui/MRFileEditor/MRFileEditorFoldResultAdoption.cpp,0,hit,editor probes dialogs views runtime operations panes,8,8,9,201,201,309,128,128,278,190,190,313
+N150,ui/MRFileEditor/MRFileEditorFoldSelection.cpp,1,outside,editor probes dialogs views runtime,1,1,1,25,188,188,32,254,294,25,279,290
+N150,ui/MRFileEditor/MRFileEditorFoldStructuralRules.cpp,1,outside,editor probes dialogs views runtime,9,25,66,102,198,602,88,182,904,125,263,879
+N150,ui/MRFileEditor/MRFileEditorFoldWarmup.cpp,0,hit,editor probes dialogs views runtime operations panes,4,6,19,29,67,194,19,40,176,27,55,205
+N150,ui/MRFileEditor/MRFileEditorFoldWorker.cpp,0,hit,editor dialogs views runtime,8,8,8,215,215,235,101,102,132,140,140,151
+N150,ui/MRFileEditor/MRFileEditorFormatting.cpp,1,outside,editor operations,4,5,15,34,59,324,12,21,290,23,36,325
+N150,ui/MRFileEditor/MRFileEditorIndent.cpp,1,outside,editor operations,8,9,163,36,43,1703,15,16,2322,24,27,2530
+N150,ui/MRFileEditor/MRFileEditorLineWarmup.cpp,1,outside,editor probes dialogs views runtime operations panes,8,8,8,127,130,163,60,62,110,85,86,126
+N150,ui/MRFileEditor/MRFileEditorMarkers.cpp,1,outside,editor probes dialogs views runtime operations panes,14,16,32,164,187,378,57,67,168,90,104,215
+N150,ui/MRFileEditor/MRFileEditorMouse.cpp,0,hit,editor,5,5,15,181,181,508,63,63,339,127,127,373
+N150,ui/MRFileEditor/MRFileEditorNavigation.cpp,1,outside,editor probes dialogs views runtime operations panes,42,45,58,330,375,511,144,209,358,285,353,506
+N150,ui/MRFileEditor/MRFileEditorSave.cpp,1,outside,editor probes dialogs views runtime operations panes,15,16,21,314,341,441,172,215,360,299,332,457
+N150,ui/MRFileEditor/MRFileEditorSyntaxDrawing.cpp,1,outside,editor dialogs views runtime,9,9,11,299,299,415,269,270,424,297,297,425
+N150,ui/MRFileEditor/MRFileEditorSyntaxWarmup.cpp,1,outside,editor probes dialogs views runtime operations panes,16,16,16,384,384,439,228,228,332,303,303,356
+N150,ui/MRFileEditor/MRFileEditorTextEditing.cpp,1,outside,editor probes dialogs views runtime operations panes,10,10,34,118,119,698,41,48,478,82,87,556
+N150,ui/MRFileEditor/MRFileEditorViewState.cpp,1,outside,editor probes dialogs views runtime operations panes,29,30,37,215,225,290,101,106,148,172,177,218
+N150,ui/MRFileEditor/MRFileEditorViewport.cpp,1,outside,editor probes dialogs views runtime operations panes,43,43,56,607,620,824,404,418,756,567,579,888
+N150,ui/MRFileEditor/MRFileEditorWarmup.cpp,0,hit,editor probes dialogs views runtime operations panes,14,14,15,97,97,104,44,45,56,67,67,74
+N150,ui/MRFileEditor/MRFileEditorWidthWarmup.cpp,1,outside,editor probes dialogs views runtime operations panes,11,11,11,184,184,185,116,118,160,166,166,173
+N150,ui/MRFileEditor/MRMiniMap.cpp,1,outside,editor probes dialogs views runtime operations panes,44,44,46,946,954,1129,585,598,950,886,896,1135
+N150,ui/MRFileEditor/MRMiniMapOverlay.cpp,1,outside,editor views,8,8,8,215,215,242,77,77,128,107,107,145
+N150,ui/MRFileEditor/MRTextFormatting.cpp,1,outside,editor operations,3,4,6,39,71,86,20,37,46,31,52,64
+N150,ui/MRFileEditor/MRTextViewport.cpp,0,hit,editor probes dialogs views runtime operations panes,21,21,21,290,290,315,156,157,204,169,169,202
+N150,ui/MRFrame.cpp,0,hit,editor probes dialogs views runtime operations panes,24,24,45,261,261,692,173,173,548,278,278,673
+N150,ui/MRHelpSystem.cpp,0,hit,editor dialogs views runtime,18,22,25,120,144,218,29,40,114,89,108,180
+N150,ui/MRMenuBar.cpp,0,hit,editor dialogs views runtime,22,22,54,383,383,863,236,236,626,342,342,777
+N150,ui/MRMenuBarDrawing.cpp,0,hit,editor dialogs views runtime,10,10,14,169,172,235,82,83,129,126,128,167
+N150,ui/MRMessageLineController.cpp,0,hit,editor dialogs views runtime operations panes,35,35,41,266,266,384,89,92,172,172,172,258
+N150,ui/MRPerformancePanel.cpp,0,hit,editor dialogs views runtime,12,12,27,161,161,532,44,44,320,89,89,317
+N150,ui/MRSidekickEditing.cpp,0,miss,runtime,0,4,21,0,29,197,0,5,80,0,13,124
+N150,ui/MRSidekickEditor.cpp,0,hit,editor probes dialogs views runtime operations panes,3,7,24,7,32,384,6,12,330,19,42,386
+N150,ui/MRSidekickLayout.cpp,0,miss,runtime,0,3,9,0,36,242,0,10,176,0,17,210
+N150,ui/MRSnippet.cpp,0,hit,editor runtime,4,9,39,17,34,539,13,18,362,28,47,425
+N150,ui/MRSyntax.cpp,1,outside,editor probes dialogs views runtime,10,81,135,125,1623,4288,132,1314,4102,166,2039,4665
+N150,ui/MRSyntaxBasic.cpp,0,miss,editor probes,8,9,10,123,133,177,110,122,222,152,162,219
+N150,ui/MRSyntaxBasicBlocks.cpp,0,miss,editor probes,10,10,10,68,73,90,45,52,80,76,82,100
+N150,ui/MRWindowLayout.cpp,0,hit,editor probes dialogs views runtime operations panes,12,12,52,141,141,658,49,49,364,79,79,469
+N150,ui/MRWindowSupport.cpp,1,outside,editor probes dialogs views runtime operations panes,30,30,49,331,331,609,154,158,406,264,266,543
+N150,ui/syntax/MRSyntaxClassification.cpp,1,outside,editor probes dialogs views runtime operations panes,6,30,30,64,634,906,118,442,1234,226,757,1342
+N150,ui/syntax/MRSyntaxMetadata.cpp,0,hit,editor dialogs views runtime,3,3,3,22,24,156,76,78,144,8,9,75
+N150,ui/syntax/MRSyntaxTokenRuns.cpp,0,miss,probes,0,1,3,0,14,28,0,5,10,0,9,16
+N150,ui/syntax/MRSyntaxXmlNucleus.cpp,0,miss,probes,0,7,19,0,40,288,0,17,234,0,56,310
+N150,ui/widgets/MRColumnListView.cpp,1,outside,editor dialogs,10,10,24,62,62,274,17,17,234,48,48,306
+N150,ui/widgets/MRDropList.cpp,0,hit,editor dialogs views runtime panes,16,16,48,74,74,453,21,21,290,59,59,405
+N150,ui/widgets/MRNumericSlider.cpp,0,miss,editor dialogs,21,21,30,149,149,273,69,69,182,130,130,231
+N150,ui/widgets/MRScopedHistoryUI.cpp,0,miss,editor dialogs,25,26,42,249,259,515,117,121,358,208,212,468
+N150,ui/widgets/MRSpinner.cpp,0,miss,editor dialogs,13,13,19,79,79,156,32,32,112,63,63,136
