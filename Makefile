@@ -992,7 +992,7 @@ ui/MRFileEditor/MRFileEditorMouse.o: ui/MRFileEditor/MRFileEditorMouse.cpp ui/MR
 ui/MRFileEditor/MRFileEditorBlockDrag.o: ui/MRFileEditor/MRFileEditorBlockDrag.cpp ui/MRFileEditor/MRFileEditor.hpp ui/MREditWindow.hpp app/MREditorApp.hpp
 ui/MREditWindowBlock.o: ui/MREditWindowBlock.cpp ui/MREditWindow.hpp ui/MRFileEditor/MRFileEditor.hpp ui/MRFileEditor/MRFEBlockOps.hpp
 ui/MRFileEditor/MRFileEditorViewState.o: ui/MRFileEditor/MRFileEditorViewState.cpp ui/MRFileEditor/MRFileEditor.hpp ui/MREditWindow.hpp
-ui/MRFileEditor/MRFEBlockOps.o: ui/MRFileEditor/MRFEBlockOps.cpp ui/MRFileEditor/MRFEBlockOps.hpp ui/MRFileEditor/MRFileEditor.hpp
+ui/MRFileEditor/MRFEBlockOps.o: ui/MRFileEditor/MRFEBlockOps.cpp ui/MRFileEditor/MRFEBlockOps.hpp ui/MRFileEditor/MRFileEditor.hpp piecetable/MRTextDocument.hpp piecetable/MRTextDocumentLineIndex.hpp
 ui/MRFileEditor/MRFEBlockIndent.o: ui/MRFileEditor/MRFEBlockIndent.cpp ui/MRFileEditor/MRFEBlockOps.hpp ui/MRFileEditor/MRFileEditor.hpp
 ui/MRFileEditor/MRFileEditorIndent.o: ui/MRFileEditor/MRFileEditorIndent.cpp ui/MRFileEditor/MRFileEditor.hpp ui/MRFileEditor/MRMiniMap.hpp ui/MRFileEditor/MRTextFormatting.hpp ui/MRFileEditor/MRTextViewport.hpp ui/MRSyntaxBasic.hpp
 ui/MRFileEditor/MRFileEditorSyntaxDrawing.o: ui/MRFileEditor/MRFileEditorSyntaxDrawing.cpp ui/MRFileEditor/MRFileEditor.hpp ui/MREditWindow.hpp
