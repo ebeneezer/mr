@@ -27,17 +27,17 @@ std::size_t directCountLineBreaksInRange(const char *data, Offset length, Offset
 void buildDirectInitialLineIndex(const char *data, Offset length, std::vector<LineIndexCheckpoint> &checkpoints, Offset &indexedOffset, std::size_t &indexedLine, std::size_t &totalLines);
 void appendLineStartsFromInsertedText(std::vector<Offset> &starts, Offset baseOffset, std::string_view text, bool includeTerminalStart);
 
+inline Offset pieceLength(const std::vector<Piece> &pieces, std::size_t index, Offset length) noexcept {
+	const Offset start = index == 0 ? pieces.back().end - length : pieces[index - 1].end;
+	return pieces[index].end - start;
+}
+
 template <class Doc> char piecewiseCharAt(const Doc &doc, Offset pos) noexcept {
-	pos = doc.clampOffset(pos);
 	if (pos >= doc.length()) return '\0';
-	Offset logical = 0;
-	for (std::size_t i = 0; i < doc.pieceCount(); ++i) {
-		PieceChunkView chunk = doc.pieceChunk(i);
-		if (chunk.data == nullptr || chunk.length == 0) continue;
-		if (pos < logical + chunk.length) return chunk.data[pos - logical];
-		logical += chunk.length;
-	}
-	return '\0';
+	Offset start;
+	const std::size_t index = doc.pieceIndexAt(pos, start);
+	const PieceChunkView piece = doc.pieceChunk(index);
+	return piece.data != nullptr ? piece.data[pos - start] : '\0';
 }
 
 template <class Doc> std::size_t piecewiseCountLineBreaksInRange(const Doc &doc, Offset start, Offset end) noexcept {
@@ -50,15 +50,11 @@ template <class Doc> std::size_t piecewiseCountLineBreaksInRange(const Doc &doc,
 
 	std::size_t count = 0;
 	Offset logical = 0;
-	for (std::size_t i = 0; i < doc.pieceCount() && logical < end; ++i) {
+	for (std::size_t i = doc.pieceIndexAt(start, logical); i < doc.pieceCount() && logical < end; ++i) {
 		PieceChunkView chunk = doc.pieceChunk(i);
 		if (chunk.data == nullptr || chunk.length == 0) continue;
 		const Offset chunkStart = logical;
 		const Offset chunkEnd = logical + chunk.length;
-		if (chunkEnd <= start) {
-			logical = chunkEnd;
-			continue;
-		}
 		const Offset takeStart = std::max(start, chunkStart);
 		const Offset takeEnd = std::min(end, chunkEnd);
 		if (takeEnd > takeStart) count += countLineBreaksChunk(chunk.data + (takeStart - chunkStart), takeEnd - takeStart, prevWasCR);
@@ -82,48 +78,29 @@ template <class Doc> std::size_t piecewiseLineCount(const Doc &doc) noexcept {
 template <class Doc> Offset piecewiseLineStart(const Doc &doc, Offset pos) noexcept {
 	pos = doc.clampOffset(pos);
 	if (pos == 0) return 0;
-	if (pos < doc.length() && piecewiseCharAt(doc, pos) == '\n' && piecewiseCharAt(doc, pos - 1) == '\r') --pos;
-
-	Offset logicalEnd = doc.length();
-	for (std::size_t i = doc.pieceCount(); i > 0; --i) {
-		PieceChunkView chunk = doc.pieceChunk(i - 1);
-		if (chunk.data == nullptr || chunk.length == 0) continue;
-		Offset chunkStart = logicalEnd - chunk.length;
-		if (pos <= chunkStart) {
-			logicalEnd = chunkStart;
-			continue;
-		}
-
-		Offset localLimit = std::min(chunk.length, pos - chunkStart);
-		const Offset breakPos = directFindPrevLineBreak(chunk.data, localLimit);
-		if (breakPos != static_cast<Offset>(-1)) return chunkStart + breakPos + 1;
-
-		pos = chunkStart;
-		logicalEnd = chunkStart;
-		if (pos == 0) break;
+	Offset start;
+	std::size_t index = doc.pieceIndexAt(pos - 1, start);
+	PieceChunkView chunk = doc.pieceChunk(index);
+	if (pos < doc.length() && chunk.data[pos - start - 1] == '\r' && piecewiseCharAt(doc, pos) == '\n') --pos;
+	for (;;) {
+		const Offset breakPos = directFindPrevLineBreak(chunk.data, pos - start);
+		if (breakPos != static_cast<Offset>(-1)) return start + breakPos + 1;
+		if (index == 0) return 0;
+		pos = start;
+		chunk = doc.pieceChunk(--index);
+		start -= chunk.length;
 	}
-	return 0;
 }
 
 template <class Doc> Offset piecewiseLineEnd(const Doc &doc, Offset pos) noexcept {
-	pos = doc.clampOffset(pos);
-	Offset logical = 0;
-	bool active = false;
-	for (std::size_t i = 0; i < doc.pieceCount(); ++i) {
-		PieceChunkView chunk = doc.pieceChunk(i);
-		if (chunk.data == nullptr || chunk.length == 0) continue;
-		Offset start = 0;
-		if (!active) {
-			if (pos >= logical + chunk.length) {
-				logical += chunk.length;
-				continue;
-			}
-			start = pos - logical;
-			active = true;
-		}
-		const Offset breakPos = directFindNextLineBreak(chunk.data, chunk.length, start);
+	if (pos >= doc.length()) return doc.length();
+	Offset logical;
+	for (std::size_t i = doc.pieceIndexAt(pos, logical); i < doc.pieceCount(); ++i) {
+		const PieceChunkView chunk = doc.pieceChunk(i);
+		const Offset breakPos = directFindNextLineBreak(chunk.data, chunk.length, pos - logical);
 		if (breakPos < chunk.length) return logical + breakPos;
 		logical += chunk.length;
+		pos = logical;
 	}
 	return doc.length();
 }
@@ -180,12 +157,11 @@ template <class Doc> std::size_t localCountLineBreaksForDoc(const Doc &doc, Offs
 template <class Doc> Offset advanceAcrossPieces(const Doc &doc, Offset cursor, std::size_t lines) noexcept {
 	Offset logical = 0;
 	bool pendingCR = false;
-	for (std::size_t i = 0; i < doc.pieceCount(); ++i) {
+	for (std::size_t i = doc.pieceIndexAt(cursor, logical); i < doc.pieceCount(); ++i) {
 		const PieceChunkView chunk = doc.pieceChunk(i);
 		if (chunk.length == 0) continue;
 		const Offset start = logical;
 		logical += chunk.length;
-		if (logical <= cursor) continue;
 		Offset pos = cursor > start ? cursor - start : 0;
 		if (pendingCR) {
 			if (chunk.data[0] == '\n') ++pos;
@@ -278,15 +254,11 @@ template <class Doc> std::string piecewiseRangeText(const Doc &doc, Offset start
 	std::string out;
 	out.reserve(end - start);
 	Offset logical = 0;
-	for (std::size_t i = 0; i < doc.pieceCount() && logical < end; ++i) {
+	for (std::size_t i = doc.pieceIndexAt(start, logical); i < doc.pieceCount() && logical < end; ++i) {
 		PieceChunkView chunk = doc.pieceChunk(i);
 		if (chunk.data == nullptr || chunk.length == 0) continue;
 		Offset chunkStart = logical;
 		Offset chunkEnd = logical + chunk.length;
-		if (chunkEnd <= start) {
-			logical = chunkEnd;
-			continue;
-		}
 		Offset takeStart = std::max(start, chunkStart);
 		Offset takeEnd = std::min(end, chunkEnd);
 		if (takeEnd > takeStart) out.append(chunk.data + (takeStart - chunkStart), takeEnd - takeStart);

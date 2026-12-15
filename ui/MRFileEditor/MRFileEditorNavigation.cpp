@@ -131,7 +131,7 @@ std::size_t MRFileEditor::scanDocumentLine(std::size_t start, std::size_t end, i
 	const std::size_t count = document.pieceCount();
 	std::size_t pos = start;
 	std::size_t base = 0;
-	for (std::size_t i = 0; i < count && pos < end; ++i) {
+	for (std::size_t i = document.pieceIndexAt(pos, base); i < count && pos < end; ++i) {
 		const auto piece = document.pieceChunk(i);
 		// A UTF-8 character can end in a later piece. Skip its consumed bytes.
 		const std::size_t local = pos - base;
@@ -446,32 +446,30 @@ WordCharacter unicodeWordCharacter(const mr::editor::TextDocument &document, std
 enum class WordTarget { Jump, Extend, Adjacent };
 
 std::size_t wordStartLeft(const mr::editor::TextDocument &document, std::size_t pos, WordTarget target) noexcept {
-	std::size_t end = document.length();
-	pos = std::min(pos, end);
+	pos = std::min(pos, document.length());
+	if (pos == 0) return 0;
 	const std::size_t initial = pos;
 	std::size_t wordStart = pos;
-	std::size_t i = document.pieceCount();
-	if (pos < end / 2 && i > 1) {
-		end = 0;
-		i = 0;
-		while (end < pos) end += document.pieceChunk(i++).length;
-	}
-	for (; i > 0 && pos > 0; --i) {
-		const auto piece = document.pieceChunk(i - 1);
-		end -= piece.length;
-		while (pos > end) {
-			const unsigned char byte = piece.data[pos - end - 1];
+	std::size_t start;
+	std::size_t i = document.pieceIndexAt(pos - 1, start);
+	auto piece = document.pieceChunk(i);
+	for (;;) {
+		while (pos > start) {
+			const unsigned char byte = piece.data[pos - start - 1];
 			if (byte < 128) {
 				--pos;
 				if (asciiWordByte(byte)) wordStart = pos;
 				else if (wordStart != initial || target == WordTarget::Adjacent) return wordStart;
 				continue;
 			}
-			const auto ch = unicodeWordCharacter(document, i - 1, piece, pos - end - 1, pos - 1);
+			const auto ch = unicodeWordCharacter(document, i, piece, pos - start - 1, pos - 1);
 			pos = ch.start;
 			if (ch.part == WordPart::Base) wordStart = pos;
 			else if (ch.part == WordPart::Separator && (wordStart != initial || target == WordTarget::Adjacent)) return wordStart;
 		}
+		if (i == 0 || pos == 0) break;
+		piece = document.pieceChunk(--i);
+		start -= piece.length;
 	}
 	return wordStart == initial && target == WordTarget::Extend ? 0 : wordStart;
 }
@@ -481,7 +479,7 @@ std::size_t wordBoundaryRight(const mr::editor::TextDocument &document, std::siz
 	const std::size_t initial = pos;
 	std::size_t start = 0;
 	bool inGap = false;
-	for (std::size_t i = 0; i < document.pieceCount(); ++i) {
+	for (std::size_t i = document.pieceIndexAt(pos, start); i < document.pieceCount(); ++i) {
 		const auto piece = document.pieceChunk(i);
 		const std::size_t end = start + piece.length;
 		while (pos < end) {

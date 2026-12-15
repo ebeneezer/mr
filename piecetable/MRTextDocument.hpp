@@ -89,17 +89,17 @@ struct TextSpan {
 	[[nodiscard]] TextSpan clamped(Offset maxLength) const noexcept;
 };
 
+// Exclusive ends share an origin equal to the last end minus document length.
+// Unsigned differences allow the origin to move in either direction, including
+// across zero. Only offsets relative to the origin are ordered and searchable.
 struct Piece {
 	BufferKind source;
-	TextSpan span;
+	Offset sourceStart;
+	Offset end;
 
-	Piece() noexcept : source(BufferKind::Original), span() {
+	Piece(BufferKind aSource, Offset aSourceStart, Offset anEnd) noexcept :
+	    source(aSource), sourceStart(aSourceStart), end(anEnd) {
 	}
-
-	Piece(BufferKind aSource, TextSpan aSpan) noexcept : source(aSource), span(aSpan) {
-	}
-
-	[[nodiscard]] bool empty() const noexcept;
 };
 
 class MappedFileSource {
@@ -455,6 +455,8 @@ class ReadSnapshot {
 
 	[[nodiscard]] std::size_t addBufferLength() const noexcept;
 	[[nodiscard]] std::size_t pieceCount() const noexcept;
+	// At EOF return pieceCount() with start set to the document length.
+	[[nodiscard]] std::size_t pieceIndexAt(Offset pos, Offset &start) const noexcept;
 	[[nodiscard]] PieceChunkView pieceChunk(std::size_t index) const noexcept;
 
 	[[nodiscard]] Offset clampOffset(Offset pos) const noexcept;
@@ -481,7 +483,6 @@ class ReadSnapshot {
 
 	bool isLineBreakChar(char ch) const noexcept;
 	bool hasEditedLineStartIndex() const noexcept;
-	bool hasDirectOriginalView() const noexcept;
 	const char *directTextData() const noexcept;
 	void resetLazyLineIndex() noexcept;
 	bool advanceLine(Offset &offset) const noexcept;
@@ -597,6 +598,8 @@ class TextDocument {
 		return mMappedOriginal.path();
 	}
 
+	// At EOF return pieceCount() with start set to the document length.
+	[[nodiscard]] std::size_t pieceIndexAt(Offset pos, Offset &start) const noexcept;
 	[[nodiscard]] PieceChunkView pieceChunk(std::size_t index) const noexcept;
 #if defined(__linux__)
 	[[nodiscard]] std::size_t copyMappedPieceTo(int target, std::size_t index, std::size_t skip) const noexcept;
@@ -640,7 +643,6 @@ class TextDocument {
 	bool applyStagedOperationNoVersionBump(const StagedEditOperation &operation, const StagedAddBuffer &buffer);
 	bool replaceNoVersionBump(Range range, std::string_view text);
 	bool hasEditedLineStartIndex() const noexcept;
-	bool hasDirectOriginalView() const noexcept;
 	const char *directTextData() const noexcept;
 	void rebuildEditedLineStartIndex();
 	void updateEditedLineStartIndexForInsert(Offset offset, std::string_view text);

@@ -91,10 +91,6 @@ TextSpan TextSpan::clamped(Offset maxLength) const noexcept {
 	return TextSpan(start, std::min(length, maxLength - start));
 }
 
-bool Piece::empty() const noexcept {
-	return span.empty();
-}
-
 bool MappedFileSource::openReadOnly(const std::string &path, std::string &error) {
 	int fd = -1;
 
@@ -184,8 +180,9 @@ std::size_t MappedFileSource::copyRangeTo(int target, TextSpan span) const noexc
 std::size_t TextDocument::copyMappedPieceTo(int target, std::size_t index, std::size_t skip) const noexcept {
 	if (index >= pieceCount() || !mMappedOriginal.mapped()) return 0;
 	const Piece &piece = (*mPieces)[index];
-	if (piece.source != BufferKind::Original || skip >= piece.span.length) return 0;
-	return mMappedOriginal.copyRangeTo(target, TextSpan(piece.span.start + skip, piece.span.length - skip));
+	const Offset length = lineindex::pieceLength(*mPieces, index, mLength);
+	if (piece.source != BufferKind::Original || skip >= length) return 0;
+	return mMappedOriginal.copyRangeTo(target, TextSpan(piece.sourceStart + skip, length - skip));
 }
 #endif
 
@@ -360,14 +357,11 @@ PieceChunkView TextDocument::pieceChunk(std::size_t index) const noexcept {
 	if (mPieces == nullptr || index >= mPieces->size()) return PieceChunkView();
 
 	const Piece &piece = (*mPieces)[index];
-	if (piece.empty()) return PieceChunkView();
-	if (piece.source == BufferKind::Original) {
-		const char *base = originalData();
-		if (base == nullptr) return PieceChunkView();
-		return PieceChunkView(base + piece.span.start, piece.span.length);
-	}
-	if (piece.span.start >= mAddBuffer.size()) return PieceChunkView();
-	return PieceChunkView(mAddBuffer.text().data() + piece.span.start, piece.span.length);
+	const char *data = nullptr;
+	if (piece.source == BufferKind::Original) data = originalData();
+	else if (piece.sourceStart < mAddBuffer.size()) data = mAddBuffer.text().data();
+	if (data == nullptr) return PieceChunkView();
+	return PieceChunkView(data + piece.sourceStart, lineindex::pieceLength(*mPieces, index, mLength));
 }
 
 void TextDocument::setText(std::string_view text) {
@@ -391,7 +385,7 @@ CommitResult TextDocument::adoptReadOnlyProjectionText(const std::shared_ptr<con
 	mAddBuffer.clear();
 	mPieces = std::make_shared<std::vector<Piece>>();
 	mLength = text->size();
-	if (mLength != 0) mPieces->push_back(Piece(BufferKind::Original, TextSpan(0, mLength)));
+	if (mLength != 0) mPieces->emplace_back(BufferKind::Original, 0, mLength);
 	mMaterializedText.clear();
 	mCacheDirty = mLength != 0;
 	resetLazyLineIndex();
@@ -492,12 +486,15 @@ std::shared_ptr<std::vector<Piece>> separatedReplacementPieces(const TextDocumen
 	auto result = std::make_shared<std::vector<Piece>>();
 	result->reserve(source.size() + 2 * ops.size());
 	const auto append = [&result](BufferKind kind, Offset start, Offset length) {
-		if (!result->empty() && result->back().source == kind && result->back().span.end() == start)
-			result->back().span.length += length;
+		const Offset end = result->empty() ? 0 : result->back().end;
+		if (!result->empty() && result->back().source == kind &&
+		    result->back().sourceStart + lineindex::pieceLength(*result, result->size() - 1, end) == start)
+			result->back().end += length;
 		else
-			result->emplace_back(kind, TextSpan(start, length));
+			result->emplace_back(kind, start, end + length);
 	};
 
+	const Offset origin = source.empty() ? 0 : source.back().end - document.length();
 	// Each surviving gap contributes original or add-buffer spans. The new
 	// spans keep their offsets within the producer's buffer, in reverse order.
 	std::size_t index = 0;
@@ -508,12 +505,12 @@ std::shared_ptr<std::vector<Piece>> separatedReplacementPieces(const TextDocumen
 		bool afterCR = false;
 		while (cursor < keepEnd) {
 			const Piece &piece = source[index];
-			const Offset length = std::min(keepEnd - cursor, piece.span.length - local);
-			append(piece.source, piece.span.start + local, length);
+			const Offset length = std::min(keepEnd, piece.end - origin) - cursor;
+			append(piece.source, piece.sourceStart + local, length);
 			cursor += length;
 			local += length;
 			if (cursor == keepEnd && remaining != 0) afterCR = document.pieceChunk(index).data[local - 1] == '\r';
-			if (local == piece.span.length) {
+			if (cursor == piece.end - origin) {
 				++index;
 				local = 0;
 			}
@@ -694,7 +691,7 @@ CommitResult TextDocument::tryApplyReplacements(const std::vector<Range> &ranges
 	mAddBuffer.clear();
 	mPieces = std::make_shared<std::vector<Piece>>();
 	mLength = newLength;
-	if (mLength != 0) mPieces->push_back(Piece(BufferKind::Original, TextSpan(0, mLength)));
+	if (mLength != 0) mPieces->emplace_back(BufferKind::Original, 0, mLength);
 	mMaterializedText.clear();
 	mCacheDirty = mLength != 0;
 	resetLazyLineIndex();
@@ -795,33 +792,15 @@ bool TextDocument::applyStagedOperationNoVersionBump(const StagedEditOperation &
 }
 
 std::size_t TextDocument::splitAt(Offset offset) {
-	Offset logical = clampOffset(offset);
-	Offset consumed = 0;
+	Offset start;
+	const std::size_t index = pieceIndexAt(offset, start);
+	if (offset == start || index == pieceCount()) return index;
 
-	if (logical == 0) return 0;
-	if (mPieces == nullptr || logical >= mLength) return pieceCount();
-
-	for (std::size_t i = 0; i < mPieces->size(); ++i) {
-		Offset pieceLen = (*mPieces)[i].span.length;
-		Offset pieceEnd = consumed + pieceLen;
-
-		if (logical == consumed) return i;
-		if (logical == pieceEnd) return i + 1;
-		if (consumed < logical && logical < pieceEnd) {
-			Offset leftLen = logical - consumed;
-			Piece left = (*mPieces)[i];
-			Piece right = (*mPieces)[i];
-			left.span.length = leftLen;
-			right.span.start += leftLen;
-			right.span.length -= leftLen;
-			(*mPieces)[i] = left;
-			mPieces->insert(mPieces->begin() + static_cast<std::ptrdiff_t>(i + 1), right);
-			return i + 1;
-		}
-		consumed = pieceEnd;
-	}
-
-	return mPieces->size();
+	Piece right = (*mPieces)[index];
+	right.sourceStart += offset - start;
+	mPieces->insert(mPieces->begin() + static_cast<std::ptrdiff_t>(index + 1), right);
+	(*mPieces)[index].end = mPieces->back().end - mLength + offset;
+	return index + 1;
 }
 
 bool TextDocument::eraseNoVersionBump(Range range) {
@@ -837,10 +816,18 @@ bool TextDocument::eraseNoVersionBump(Range range) {
 	}
 
 	ensureUniquePieces();
-	std::size_t startIndex = splitAt(bounded.start);
-	std::size_t endIndex = splitAt(bounded.end);
-	if (startIndex < endIndex) mPieces->erase(mPieces->begin() + static_cast<std::ptrdiff_t>(startIndex), mPieces->begin() + static_cast<std::ptrdiff_t>(endIndex));
-	mLength -= bounded.end - bounded.start;
+	const std::size_t startIndex = splitAt(bounded.start);
+	const std::size_t endIndex = splitAt(bounded.end);
+	const Offset removed = bounded.length();
+	auto &pieces = *mPieces;
+	pieces.erase(pieces.begin() + static_cast<std::ptrdiff_t>(startIndex), pieces.begin() + static_cast<std::ptrdiff_t>(endIndex));
+	// Shift only the shorter side. Keeping the last end moves the origin instead.
+	if (startIndex < pieces.size() - startIndex) {
+		for (std::size_t i = 0; i < startIndex; ++i) pieces[i].end += removed;
+	} else {
+		for (std::size_t i = startIndex; i < pieces.size(); ++i) pieces[i].end -= removed;
+	}
+	mLength -= removed;
 	mergeAdjacentPiecesAt(startIndex);
 	if (preserveLazyLineIndex) shiftLazyLineIndexForEraseWithoutLineBreak(bounded.start, bounded.length());
 	else
@@ -864,10 +851,21 @@ bool TextDocument::insertAddSpanNoVersionBump(Offset offset, TextSpan span) {
 	if (span.empty()) return false;
 	ensureUniquePieces();
 	std::size_t index = splitAt(logical);
-	mPieces->insert(mPieces->begin() + static_cast<std::ptrdiff_t>(index), Piece(BufferKind::Add, span));
-
+	auto &pieces = *mPieces;
+	// Consecutive typing extends the preceding add-buffer piece in place.
+	if (index > 0 && pieces[index - 1].source == BufferKind::Add &&
+	    pieces[index - 1].sourceStart + lineindex::pieceLength(pieces, index - 1, mLength) == span.start) {
+		--index;
+	} else {
+		const Offset origin = pieces.empty() ? 0 : pieces.back().end - mLength;
+		pieces.emplace(pieces.begin() + static_cast<std::ptrdiff_t>(index), BufferKind::Add, span.start, origin + logical);
+	}
+	if (index < pieces.size() - index) {
+		for (std::size_t i = 0; i < index; ++i) pieces[i].end -= span.length;
+	} else {
+		for (std::size_t i = index; i < pieces.size(); ++i) pieces[i].end += span.length;
+	}
 	mLength += span.length;
-	mergeAdjacentPiecesAt(index);
 	std::string_view inserted(mAddBuffer.text().data() + span.start, span.length);
 	bool insertedLineBreak = false;
 	for (char ch : inserted) {
@@ -885,26 +883,12 @@ bool TextDocument::insertAddSpanNoVersionBump(Offset offset, TextSpan span) {
 }
 
 void TextDocument::mergeAdjacentPiecesAt(std::size_t index) {
-	if (mPieces == nullptr || mPieces->empty()) return;
-	if (index >= mPieces->size()) index = mPieces->size() - 1;
-
-	if (index > 0) {
-		Piece &left = (*mPieces)[index - 1];
-		const Piece &right = (*mPieces)[index];
-		if (left.source == right.source && left.span.end() == right.span.start) {
-			left.span.length += right.span.length;
-			mPieces->erase(mPieces->begin() + static_cast<std::ptrdiff_t>(index));
-			--index;
-		}
-	}
-
-	if (index + 1 < mPieces->size()) {
-		Piece &left = (*mPieces)[index];
-		const Piece &right = (*mPieces)[index + 1];
-		if (left.source == right.source && left.span.end() == right.span.start) {
-			left.span.length += right.span.length;
-			mPieces->erase(mPieces->begin() + static_cast<std::ptrdiff_t>(index + 1));
-		}
+	if (index == 0 || index >= mPieces->size()) return;
+	Piece &left = (*mPieces)[index - 1];
+	const Piece &right = (*mPieces)[index];
+	if (left.source == right.source && left.sourceStart + lineindex::pieceLength(*mPieces, index - 1, mLength) == right.sourceStart) {
+		left.end = right.end;
+		mPieces->erase(mPieces->begin() + static_cast<std::ptrdiff_t>(index));
 	}
 }
 

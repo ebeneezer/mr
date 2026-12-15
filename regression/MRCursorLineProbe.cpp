@@ -7,6 +7,22 @@
 int main() {
 	using namespace mr::editor;
 
+	// Prepend, extend and split the new prefix while keeping an old view alive.
+	TextDocument prefixed("ab\r\ncd");
+	prefixed.insert(0, "AB");
+	prefixed.insert(2, "C");
+	prefixed.insert(1, "x");
+	prefixed.insert(prefixed.length(), "!");
+	const ReadSnapshot withPrefix = prefixed.readSnapshot();
+	prefixed.erase({1, 2});
+	prefixed.erase({2, 4});
+	if (prefixed.rangeText({1, 7}) != "Bb\r\ncd" || prefixed.charAt(5) != 'c' ||
+	    prefixed.lineStartByIndex(1) != 5 || withPrefix.charAt(2) != 'B' ||
+	    withPrefix.lineStart(7) != 0 || withPrefix.lineStart(8) != 8 || withPrefix.lineText(8) != "cd!") {
+		std::cerr << "Prefix edits moved a byte or line in the live document or retained snapshot\n";
+		return 1;
+	}
+
 	// Split a UTF-8 character and a CRLF across pieces, then change the live
 	// document while a worker still holds the original snapshot.
 	TextDocument edited("a\xc3\r\nb\nc\r");

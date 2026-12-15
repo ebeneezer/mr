@@ -395,13 +395,12 @@ bool ReadSnapshot::scanLineIndexSpan(LineIndexScanPacket &packet, std::uint64_t 
 		scanner.consume(data + startOffset, endOffset - startOffset, startOffset);
 	} else {
 		Offset logicalOffset = 0;
-		for (std::size_t pieceIndex = 0; pieceIndex < pieceCount() && logicalOffset < endOffset; ++pieceIndex) {
+		for (std::size_t pieceIndex = pieceIndexAt(startOffset, logicalOffset); pieceIndex < pieceCount() && logicalOffset < endOffset; ++pieceIndex) {
 			const PieceChunkView chunk = pieceChunk(pieceIndex);
 			if (chunk.data == nullptr || chunk.length == 0) continue;
 			const Offset chunkStart = logicalOffset;
 			const Offset chunkEnd = logicalOffset + chunk.length;
 			logicalOffset = chunkEnd;
-			if (chunkEnd <= startOffset) continue;
 			const Offset takeStart = std::max(startOffset, chunkStart);
 			const Offset takeEnd = std::min(endOffset, chunkEnd);
 			if (takeEnd > takeStart) scanner.consume(chunk.data + (takeStart - chunkStart), takeEnd - takeStart, takeStart);
@@ -413,20 +412,10 @@ bool ReadSnapshot::scanLineIndexSpan(LineIndexScanPacket &packet, std::uint64_t 
 	return scanner.succeeded();
 }
 
-bool ReadSnapshot::hasDirectOriginalView() const noexcept {
-	if (mPieces == nullptr || mPieces->size() != 1) return false;
-
-	const Piece &piece = (*mPieces)[0];
-	if (piece.span.start != 0 || piece.span.length != mLength) return false;
-	if (piece.source == BufferKind::Original) return originalData() != nullptr;
-	if (piece.source == BufferKind::Add) return mAddBuffer != nullptr;
-	return false;
-}
-
 const char *ReadSnapshot::directTextData() const noexcept {
-	if (!hasDirectOriginalView() || mPieces == nullptr || mPieces->empty()) return nullptr;
-
-	const Piece &piece = (*mPieces)[0];
+	if (mPieces == nullptr || mPieces->size() != 1) return nullptr;
+	const Piece &piece = mPieces->front();
+	if (piece.sourceStart != 0) return nullptr;
 	if (piece.source == BufferKind::Original) return originalData();
 	return mAddBuffer != nullptr ? mAddBuffer->data() : nullptr;
 }
@@ -436,22 +425,12 @@ const char *ReadSnapshot::originalData() const noexcept {
 	return mOriginalBuffer != nullptr ? mOriginalBuffer->data() : nullptr;
 }
 
-bool TextDocument::hasDirectOriginalView() const noexcept {
-	if (mPieces == nullptr || mPieces->size() != 1) return false;
-
-	const Piece &piece = (*mPieces)[0];
-	if (piece.span.start != 0 || piece.span.length != mLength) return false;
-	if (piece.source == BufferKind::Original) return originalData() != nullptr;
-	if (piece.source == BufferKind::Add) return mAddBuffer.size() >= piece.span.length;
-	return false;
-}
-
 const char *TextDocument::directTextData() const noexcept {
-	if (!hasDirectOriginalView() || mPieces == nullptr || mPieces->empty()) return nullptr;
-
-	const Piece &piece = (*mPieces)[0];
+	if (mPieces == nullptr || mPieces->size() != 1) return nullptr;
+	const Piece &piece = mPieces->front();
+	if (piece.sourceStart != 0) return nullptr;
 	if (piece.source == BufferKind::Original) return originalData();
-	return mAddBuffer.text().data();
+	return mAddBuffer.size() >= mLength ? mAddBuffer.text().data() : nullptr;
 }
 
 } // namespace editor

@@ -152,7 +152,7 @@ bool moveEditorFirstWord(MRFileEditor *editor) {
 	std::size_t pos = document.lineStart(currentEditorCursorOffset(editor));
 	std::size_t base = 0;
 	const std::size_t count = document.pieceCount();
-	for (std::size_t i = 0; i < count; ++i) {
+	for (std::size_t i = document.pieceIndexAt(pos, base); i < count; ++i) {
 		const auto piece = document.pieceChunk(i);
 		const std::size_t local = pos - base;
 		base += piece.length;

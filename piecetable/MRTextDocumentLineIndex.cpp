@@ -247,18 +247,47 @@ std::size_t ReadSnapshot::pieceCount() const noexcept {
 	return mPieces != nullptr ? mPieces->size() : 0;
 }
 
+static std::size_t locatePiece(const std::vector<Piece> *pieces, Offset length, Offset pos, Offset &start) noexcept {
+	start = 0;
+	if (pieces == nullptr || pieces->empty()) return 0;
+	const std::size_t count = pieces->size();
+	if (pos >= length) {
+		start = length;
+		return count;
+	}
+	const Offset origin = pieces->back().end - length;
+	if (pos < pieces->front().end - origin) return 0;
+	std::size_t left = 1;
+	std::size_t right = count - 1;
+	while (left < right) {
+		const std::size_t mid = left + (right - left) / 2;
+		if ((*pieces)[mid].end - origin <= pos) left = mid + 1;
+		else right = mid;
+	}
+	start = (*pieces)[left - 1].end - origin;
+	return left;
+}
+
+std::size_t ReadSnapshot::pieceIndexAt(Offset pos, Offset &start) const noexcept {
+	return locatePiece(mPieces.get(), mLength, pos, start);
+}
+
+std::size_t TextDocument::pieceIndexAt(Offset pos, Offset &start) const noexcept {
+	return locatePiece(mPieces.get(), mLength, pos, start);
+}
+
 PieceChunkView ReadSnapshot::pieceChunk(std::size_t index) const noexcept {
 	if (mPieces == nullptr || index >= mPieces->size()) return PieceChunkView();
 
 	const Piece &piece = (*mPieces)[index];
-	if (piece.empty()) return PieceChunkView();
+	const Offset length = pieceLength(*mPieces, index, mLength);
 	if (piece.source == BufferKind::Original) {
 		const char *base = originalData();
 		if (base == nullptr) return PieceChunkView();
-		return PieceChunkView(base + piece.span.start, piece.span.length);
+		return PieceChunkView(base + piece.sourceStart, length);
 	}
-	if (mAddBuffer == nullptr || piece.span.start >= mAddBuffer->size()) return PieceChunkView();
-	return PieceChunkView(mAddBuffer->data() + piece.span.start, piece.span.length);
+	if (mAddBuffer == nullptr || piece.sourceStart >= mAddBuffer->size()) return PieceChunkView();
+	return PieceChunkView(mAddBuffer->data() + piece.sourceStart, length);
 }
 
 Offset ReadSnapshot::clampOffset(Offset pos) const noexcept {
@@ -422,6 +451,7 @@ std::string ReadSnapshot::lineText(Offset pos) const {
 
 SnapshotLineReader::SnapshotLineReader(const ReadSnapshot &snapshot, std::size_t startLine) noexcept :
     mSnapshot(snapshot), mOffset(snapshot.lineStartByIndex(startLine)) {
+	mNextPiece = snapshot.pieceIndexAt(mOffset, mPieceStart);
 	advancePiece();
 }
 
@@ -811,7 +841,7 @@ void TextDocument::initializeFromOriginal(std::string_view text, bool bumpVersio
 	ensureUniquePieces();
 	mPieces->clear();
 	mLength = mOriginalBuffer->size();
-	if (!mOriginalBuffer->empty()) mPieces->push_back(Piece(BufferKind::Original, TextSpan(0, mOriginalBuffer->size())));
+	if (!mOriginalBuffer->empty()) mPieces->emplace_back(BufferKind::Original, 0, mOriginalBuffer->size());
 	mMaterializedText = *mOriginalBuffer;
 	mCacheDirty = false;
 	resetLazyLineIndex();
@@ -828,7 +858,7 @@ void TextDocument::initializeFromMappedSource(const MappedFileSource &source, bo
 	mLength = mMappedOriginal.size();
 	mMaterializedText.clear();
 	mCacheDirty = mLength != 0;
-	if (mLength != 0) mPieces->push_back(Piece(BufferKind::Original, TextSpan(0, mLength)));
+	if (mLength != 0) mPieces->emplace_back(BufferKind::Original, 0, mLength);
 	resetLazyLineIndex();
 	mEditedLineStarts.reset();
 	if (bumpVersionFlag) bumpVersion();

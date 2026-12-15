@@ -157,12 +157,13 @@ bool currentRuntimeTabExpand() noexcept {
 std::size_t findDocumentByte(const mr::editor::TextDocument &document, std::size_t cursor, char byte, int count, bool backward) {
 	cursor = document.clampOffset(cursor);
 	const std::size_t pieces = document.pieceCount();
-	std::size_t edge = backward ? document.length() : 0;
-	for (std::size_t i = 0; i < pieces; ++i) {
-		const auto piece = document.pieceChunk(backward ? pieces - 1 - i : i);
+	std::size_t edge;
+	std::size_t index = document.pieceIndexAt(cursor, edge);
+	if (backward && edge < cursor) edge += document.pieceChunk(index++).length;
+	while (backward ? index > 0 : index < pieces) {
+		const auto piece = document.pieceChunk(backward ? --index : index++);
 		const std::size_t start = backward ? edge - piece.length : edge;
 		edge = backward ? start : start + piece.length;
-		if (backward ? start >= cursor : edge <= cursor) continue;
 		const std::string_view text(piece.data, piece.length);
 		std::size_t pos = backward ? std::min(cursor - start, piece.length) : (cursor > start ? cursor - start : 0);
 		while (backward ? pos > 0 : pos < text.size()) {
@@ -271,8 +272,8 @@ std::size_t findLiteral(const mr::editor::TextDocument &document, std::size_t fi
                         const std::string &needle, bool ignoreCase, bool backward) {
 	const std::string query = ignoreCase ? mrvmUpperKey(needle) : needle;
 	const std::size_t batch = std::max<std::size_t>(64 * 1024, query.size());
-	std::size_t index = backward ? document.pieceCount() : 0;
-	std::size_t edge = backward ? document.length() : 0;
+	std::size_t edge;
+	std::size_t index = document.pieceIndexAt(backward ? last : first, edge);
 	std::string scratch;
 	std::array<char, 256> upper;
 	const bool useTable = ignoreCase && last - first > 1024;
@@ -640,7 +641,7 @@ std::string currentEditorWord(MRFileEditor *editor, const std::string &delimiter
 	std::size_t pos = currentEditorCursorOffset(editor);
 	std::size_t base = 0;
 	const std::size_t count = document.pieceCount();
-	for (std::size_t i = 0; i < count; ++i) {
+	for (std::size_t i = document.pieceIndexAt(pos, base); i < count; ++i) {
 		const auto piece = document.pieceChunk(i);
 		const std::size_t local = pos - base;
 		base += piece.length;
