@@ -14,7 +14,9 @@
 
 #include <algorithm>
 #include <cstdlib>
-#include <map>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace {
@@ -25,8 +27,11 @@ constexpr int kMaximumTableRows = 512;
 
 struct MacroUiTreeNode {
 	std::string id;
-	std::string parentId;
 	std::string text;
+	int parent = -1;
+	int firstChild = -1;
+	int depth = 0;
+	int visibleIndex = -1;
 	bool expanded = false;
 };
 
@@ -40,82 +45,99 @@ struct MacroUiTableRow {
 	std::vector<std::string> cells;
 };
 
-std::vector<std::string> splitTabs(const std::string &value) {
-	std::vector<std::string> fields;
-	std::size_t begin = 0;
+// ID views borrow the input only for validation. A displayed node owns its text.
+bool parseTreeItems(const std::vector<std::string> &values, std::vector<MacroUiTreeNode> *nodes) {
+	std::unordered_map<std::string_view, int> knownIds;
 
-	for (;;) {
-		const std::size_t tab = value.find('\t', begin);
-
-		fields.push_back(value.substr(begin, tab == std::string::npos ? tab : tab - begin));
-		if (tab == std::string::npos) return fields;
-		begin = tab + 1;
-	}
-}
-
-bool parsePositiveInt(const std::string &value, int &result) {
-	char *end = nullptr;
-	long parsed = 0;
-
-	result = 0;
-	if (value.empty()) return false;
-	parsed = std::strtol(value.c_str(), &end, 10);
-	if (end == nullptr || *end != EOS || parsed < 1 || parsed > 80) return false;
-	result = static_cast<int>(parsed);
-	return true;
-}
-
-bool parseTreeItems(const std::vector<std::string> &values, std::vector<MacroUiTreeNode> &nodes) {
-	std::map<std::string, int> knownIds;
-
-	nodes.clear();
+	if (nodes != nullptr) nodes->clear();
+	if (values.size() > kMaximumTreeNodes) return false;
+	knownIds.reserve(values.size());
+	if (nodes != nullptr) nodes->reserve(values.size());
 	for (std::size_t index = 0; index < values.size(); ++index) {
-		const std::vector<std::string> fields = splitTabs(values[index]);
-		MacroUiTreeNode node;
+		const std::string_view item = values[index];
+		if (item.substr(0, 5) != "TREE\t") return false;
+		const std::size_t idEnd = item.find('\t', 5);
+		if (idEnd == std::string_view::npos || idEnd == 5) return false;
+		const std::size_t parentEnd = item.find('\t', idEnd + 1);
+		if (parentEnd == std::string_view::npos) return false;
+		const std::size_t textEnd = item.find('\t', parentEnd + 1);
+		if (textEnd == std::string_view::npos || textEnd == parentEnd + 1 || textEnd + 2 != item.size()) return false;
+		if (item.back() != '0' && item.back() != '1') return false;
 
-		if (fields.size() != 5 || fields[0] != "TREE" || fields[1].empty() || fields[3].empty() || (fields[4] != "0" && fields[4] != "1")) return false;
-		if (knownIds.find(fields[1]) != knownIds.end()) return false;
-		if (!fields[2].empty() && knownIds.find(fields[2]) == knownIds.end()) return false;
-		if (nodes.size() >= kMaximumTreeNodes) return false;
-		node.id = fields[1];
-		node.parentId = fields[2];
-		node.text = fields[3];
-		node.expanded = fields[4] == "1";
-		knownIds[node.id] = static_cast<int>(nodes.size());
-		nodes.push_back(node);
+		const std::string_view id = item.substr(5, idEnd - 5);
+		const std::string_view parentId = item.substr(idEnd + 1, parentEnd - idEnd - 1);
+		int parent = -1;
+		if (!parentId.empty()) {
+			const auto found = knownIds.find(parentId);
+			if (found == knownIds.end()) return false;
+			parent = found->second;
+		}
+		if (!knownIds.emplace(id, static_cast<int>(index)).second) return false;
+		if (nodes == nullptr) continue;
+
+		MacroUiTreeNode &node = nodes->emplace_back();
+		node.id = id;
+		node.text = item.substr(parentEnd + 1, textEnd - parentEnd - 1);
+		node.expanded = item.back() == '1';
+		node.parent = parent;
+		if (parent >= 0) {
+			MacroUiTreeNode &ancestor = (*nodes)[static_cast<std::size_t>(parent)];
+			node.depth = ancestor.depth + 1;
+			if (ancestor.firstChild < 0) ancestor.firstChild = static_cast<int>(index);
+		}
 	}
 	return true;
 }
 
-bool parseTableItems(const std::vector<std::string> &values, std::vector<MacroUiTableColumn> &columns, std::vector<MacroUiTableRow> &rows) {
-	std::map<std::string, int> rowIds;
-	bool rowsStarted = false;
+bool parseTableItems(const std::vector<std::string> &values, std::vector<MacroUiTableColumn> &columns, std::vector<MacroUiTableRow> *rows) {
+	std::unordered_set<std::string_view> rowIds;
 
 	columns.clear();
-	rows.clear();
+	if (rows != nullptr) rows->clear();
+	if (values.size() > kMaximumTableColumns + kMaximumTableRows) return false;
 	for (std::size_t index = 0; index < values.size(); ++index) {
-		const std::vector<std::string> fields = splitTabs(values[index]);
-		const std::size_t firstTab = values[index].find('\t');
-		const std::size_t secondTab = firstTab == std::string::npos ? std::string::npos : values[index].find('\t', firstTab + 1);
-
-		if (fields[0] == "TABLE_COLUMN") {
-			MacroUiTableColumn column;
-
-			if (rowsStarted || fields.size() != 3 || fields[1].empty() || !parsePositiveInt(fields[2], column.width) || columns.size() >= kMaximumTableColumns) return false;
-			column.title = fields[1];
-			columns.push_back(column);
+		const std::string_view item = values[index];
+		const std::size_t firstTab = item.find('\t');
+		if (firstTab == std::string_view::npos) return false;
+		const std::size_t secondTab = item.find('\t', firstTab + 1);
+		if (secondTab == std::string_view::npos || secondTab == firstTab + 1) return false;
+		const std::string_view kind = item.substr(0, firstTab);
+		const std::string_view name = item.substr(firstTab + 1, secondTab - firstTab - 1);
+		const std::string_view data = item.substr(secondTab + 1);
+		if (kind == "TABLE_COLUMN") {
+			if (!rowIds.empty() || columns.size() >= kMaximumTableColumns || data.find('\t') != std::string_view::npos) return false;
+			// The width is the terminal field of the original null-terminated string.
+			char *end = nullptr;
+			const long width = std::strtol(data.data(), &end, 10);
+			if (*end != EOS || width < 1 || width > 80) return false;
+			columns.push_back({std::string(name), static_cast<int>(width)});
 			continue;
 		}
-		if (fields[0] != "TABLE_ROW" || firstTab == std::string::npos || secondTab == std::string::npos || columns.empty()) return false;
-		MacroUiTableRow row;
+		if (kind != "TABLE_ROW" || columns.empty()) return false;
+		if (rowIds.empty()) {
+			const std::size_t rowCount = values.size() - index;
+			if (rowCount > kMaximumTableRows) return false;
+			rowIds.reserve(rowCount);
+			if (rows != nullptr) rows->reserve(rowCount);
+		}
+		if (!rowIds.insert(name).second) return false;
+		if (rows == nullptr) {
+			if (static_cast<std::size_t>(std::count(data.begin(), data.end(), '\t')) + 1 != columns.size()) return false;
+			continue;
+		}
 
-		row.id = values[index].substr(firstTab + 1, secondTab - firstTab - 1);
-		if (row.id.empty() || rowIds.find(row.id) != rowIds.end() || rows.size() >= kMaximumTableRows) return false;
-		row.cells = splitTabs(values[index].substr(secondTab + 1));
+		MacroUiTableRow &row = rows->emplace_back();
+		row.id = name;
+		row.cells.reserve(columns.size());
+		std::size_t begin = 0;
+		for (;;) {
+			if (row.cells.size() >= columns.size()) return false;
+			const std::size_t tab = data.find('\t', begin);
+			row.cells.emplace_back(data.substr(begin, tab - begin));
+			if (tab == std::string_view::npos) break;
+			begin = tab + 1;
+		}
 		if (row.cells.size() != columns.size()) return false;
-		rowIds[row.id] = static_cast<int>(rows.size());
-		rows.push_back(row);
-		rowsStarted = true;
 	}
 	return !columns.empty();
 }
@@ -133,13 +155,14 @@ class MRMacroUiTreeView final : public TView {
 		const TColorAttr selected = getColor(3);
 
 		updateScrollBar();
-		for (short row = 0; row < size.y; ++row) drawBlankRow(row, normal);
-		for (int row = 0; row < visibleRows(); ++row) {
+		int row = 0;
+		for (; row < size.y; ++row) {
 			const int visibleIndex = scrollOffset + row;
 
 			if (visibleIndex < 0 || static_cast<std::size_t>(visibleIndex) >= visibleNodeIndices.size()) break;
 			drawNode(static_cast<short>(row), visibleNodeIndices[static_cast<std::size_t>(visibleIndex)], visibleIndex == selectedIndex ? selected : normal);
 		}
+		for (; row < size.y; ++row) drawBlankRow(static_cast<short>(row), normal);
 	}
 
 	void handleEvent(TEvent &event) override {
@@ -184,7 +207,7 @@ class MRMacroUiTreeView final : public TView {
 	}
 
 	void setItems(std::vector<std::string> values, int start) {
-		if (!parseTreeItems(values, nodes)) nodes.clear();
+		if (!parseTreeItems(values, &nodes)) nodes.clear();
 		restoreExpansionState();
 		rebuildVisibleNodes();
 		selectedIndex = selectedIndexFromState();
@@ -198,7 +221,7 @@ class MRMacroUiTreeView final : public TView {
 		const std::string savedNodeId = selectedText();
 		const int savedScrollOffset = scrollOffset;
 
-		if (!parseTreeItems(values, nodes)) nodes.clear();
+		if (!parseTreeItems(values, &nodes)) nodes.clear();
 		restoreExpansionState();
 		rebuildVisibleNodes();
 		selectedIndex = selectedIndexFromState();
@@ -230,12 +253,10 @@ class MRMacroUiTreeView final : public TView {
 	void drawNode(short row, int nodeIndex, TColorAttr attr) {
 		TDrawBuffer buffer;
 		const MacroUiTreeNode &node = nodes[static_cast<std::size_t>(nodeIndex)];
-		const int depth = nodeDepth(nodeIndex);
-		const bool hasChildren = nodeHasChildren(nodeIndex);
-		const int textColumn = std::min(static_cast<int>(size.x), depth * 2 + 2);
+		const int textColumn = std::min(static_cast<int>(size.x), node.depth * 2 + 2);
 
 		buffer.moveChar(0, ' ', attr, size.x);
-		if (textColumn > 0 && hasChildren) buffer.moveChar(static_cast<ushort>(textColumn - 2), node.expanded ? '-' : '+', attr, 1);
+		if (textColumn >= 2 && node.firstChild >= 0) buffer.moveChar(static_cast<ushort>(textColumn - 2), node.expanded ? '-' : '+', attr, 1);
 		if (textColumn < size.x) buffer.moveStr(static_cast<ushort>(textColumn), node.text.c_str(), attr, static_cast<ushort>(size.x - textColumn));
 		writeLine(0, row, size.x, 1, buffer);
 	}
@@ -282,70 +303,58 @@ class MRMacroUiTreeView final : public TView {
 		const int nodeIndex = visibleNodeIndices[static_cast<std::size_t>(selectedIndex)];
 		MacroUiTreeNode &node = nodes[static_cast<std::size_t>(nodeIndex)];
 
-		if (node.expanded && nodeHasChildren(nodeIndex)) {
+		if (node.expanded && node.firstChild >= 0) {
 			node.expanded = false;
 			storeExpansion(nodeIndex);
 			rebuildVisibleNodes();
 			return;
 		}
-		const int parentIndex = nodeIndexForId(node.parentId);
-		const int parentVisibleIndex = visibleIndexForNode(parentIndex >= 0 ? nodes[static_cast<std::size_t>(parentIndex)].id : std::string());
-
-		if (parentVisibleIndex >= 0) selectedIndex = parentVisibleIndex;
+		if (node.parent >= 0) selectedIndex = nodes[static_cast<std::size_t>(node.parent)].visibleIndex;
 	}
 
 	void expandOrSelectChild() {
 		const int nodeIndex = visibleNodeIndices[static_cast<std::size_t>(selectedIndex)];
 		MacroUiTreeNode &node = nodes[static_cast<std::size_t>(nodeIndex)];
 
-		if (!nodeHasChildren(nodeIndex)) return;
+		if (node.firstChild < 0) return;
 		if (!node.expanded) {
 			node.expanded = true;
 			storeExpansion(nodeIndex);
 			rebuildVisibleNodes();
 			return;
 		}
-		for (std::size_t index = 0; index < nodes.size(); ++index)
-			if (nodes[index].parentId == node.id) {
-				const int childVisibleIndex = visibleIndexForNode(nodes[index].id);
-
-				if (childVisibleIndex >= 0) selectedIndex = childVisibleIndex;
-				return;
-			}
+		selectedIndex = nodes[static_cast<std::size_t>(node.firstChild)].visibleIndex;
 	}
 
 	void toggleSelectedNode() {
 		if (visibleNodeIndices.empty()) return;
 		const int nodeIndex = visibleNodeIndices[static_cast<std::size_t>(selectedIndex)];
 
-		if (!nodeHasChildren(nodeIndex)) return;
-		nodes[static_cast<std::size_t>(nodeIndex)].expanded = !nodes[static_cast<std::size_t>(nodeIndex)].expanded;
+		MacroUiTreeNode &node = nodes[static_cast<std::size_t>(nodeIndex)];
+		if (node.firstChild < 0) return;
+		node.expanded = !node.expanded;
 		storeExpansion(nodeIndex);
 		rebuildVisibleNodes();
-		selectedIndex = std::max(0, visibleIndexForNode(nodes[static_cast<std::size_t>(nodeIndex)].id));
+		selectedIndex = node.visibleIndex;
 		ensureSelectedVisible();
 	}
 
 	void rebuildVisibleNodes() {
 		visibleNodeIndices.clear();
-		for (std::size_t index = 0; index < nodes.size(); ++index)
-			if (nodeAncestorsExpanded(static_cast<int>(index))) visibleNodeIndices.push_back(static_cast<int>(index));
-	}
-
-	bool nodeAncestorsExpanded(int nodeIndex) const {
-		int parentIndex = nodeIndexForId(nodes[static_cast<std::size_t>(nodeIndex)].parentId);
-
-		while (parentIndex >= 0) {
-			if (!nodes[static_cast<std::size_t>(parentIndex)].expanded) return false;
-			parentIndex = nodeIndexForId(nodes[static_cast<std::size_t>(parentIndex)].parentId);
+		visibleNodeIndices.reserve(nodes.size());
+		// Parents are declared before children, even when siblings are interleaved.
+		for (std::size_t index = 0; index < nodes.size(); ++index) {
+			MacroUiTreeNode &node = nodes[index];
+			if (node.parent >= 0) {
+				const MacroUiTreeNode &parent = nodes[static_cast<std::size_t>(node.parent)];
+				if (parent.visibleIndex < 0 || !parent.expanded) {
+					node.visibleIndex = -1;
+					continue;
+				}
+			}
+			node.visibleIndex = static_cast<int>(visibleNodeIndices.size());
+			visibleNodeIndices.push_back(static_cast<int>(index));
 		}
-		return true;
-	}
-
-	int nodeIndexForId(const std::string &id) const {
-		for (std::size_t index = 0; index < nodes.size(); ++index)
-			if (nodes[index].id == id) return static_cast<int>(index);
-		return -1;
 	}
 
 	int visibleIndexForNode(const std::string &id) const {
@@ -371,7 +380,9 @@ class MRMacroUiTreeView final : public TView {
 	}
 
 	void storeSelection() const {
-		if (!windowId.empty() && !selectedText().empty()) mrvmStoreModelessWindowTreeSelection(windowId, controlId, selectedText());
+		if (windowId.empty()) return;
+		const std::string id = selectedText();
+		if (!id.empty()) mrvmStoreModelessWindowTreeSelection(windowId, controlId, id);
 	}
 
 	void storeExpansion(int nodeIndex) const {
@@ -380,27 +391,8 @@ class MRMacroUiTreeView final : public TView {
 		if (!windowId.empty()) mrvmStoreModelessWindowTreeExpansion(windowId, controlId, node.id, node.expanded);
 	}
 
-	int nodeDepth(int nodeIndex) const {
-		int depth = 0;
-		int parentIndex = nodeIndexForId(nodes[static_cast<std::size_t>(nodeIndex)].parentId);
-
-		while (parentIndex >= 0) {
-			++depth;
-			parentIndex = nodeIndexForId(nodes[static_cast<std::size_t>(parentIndex)].parentId);
-		}
-		return depth;
-	}
-
 	int nodeToggleColumn(int nodeIndex) const {
-		return std::min(static_cast<int>(size.x) - 1, nodeDepth(nodeIndex) * 2);
-	}
-
-	bool nodeHasChildren(int nodeIndex) const {
-		const std::string &id = nodes[static_cast<std::size_t>(nodeIndex)].id;
-
-		for (std::size_t index = 0; index < nodes.size(); ++index)
-			if (nodes[index].parentId == id) return true;
-		return false;
+		return std::min(static_cast<int>(size.x) - 1, nodes[static_cast<std::size_t>(nodeIndex)].depth * 2);
 	}
 
 	int visibleRows() const noexcept {
@@ -466,14 +458,15 @@ class MRMacroUiTableView final : public TView {
 		const TColorAttr selected = getColor(3);
 
 		updateScrollBar();
-		for (short row = 0; row < size.y; ++row) drawBlankRow(row, normal);
 		if (size.y > 0) drawHeader(heading);
-		for (int row = 0; row < visibleRows(); ++row) {
-			const int itemIndex = scrollOffset + row;
+		int row = 1;
+		for (; row < size.y; ++row) {
+			const int itemIndex = scrollOffset + row - 1;
 
 			if (itemIndex < 0 || static_cast<std::size_t>(itemIndex) >= rows.size()) break;
-			drawCells(static_cast<short>(row + 1), rows[static_cast<std::size_t>(itemIndex)].cells, itemIndex == selectedIndex ? selected : normal);
+			drawCells(static_cast<short>(row), rows[static_cast<std::size_t>(itemIndex)].cells, itemIndex == selectedIndex ? selected : normal);
 		}
+		for (; row < size.y; ++row) drawBlankRow(static_cast<short>(row), normal);
 	}
 
 	void handleEvent(TEvent &event) override {
@@ -517,7 +510,7 @@ class MRMacroUiTableView final : public TView {
 	}
 
 	void setItems(std::vector<std::string> values, int start) {
-		if (!parseTableItems(values, columns, rows)) {
+		if (!parseTableItems(values, columns, &rows)) {
 			columns.clear();
 			rows.clear();
 		}
@@ -532,7 +525,7 @@ class MRMacroUiTableView final : public TView {
 		const std::string savedRowId = selectedText();
 		const int savedScrollOffset = scrollOffset;
 
-		if (!parseTableItems(values, columns, rows)) {
+		if (!parseTableItems(values, columns, &rows)) {
 			columns.clear();
 			rows.clear();
 		}
@@ -637,7 +630,9 @@ class MRMacroUiTableView final : public TView {
 	}
 
 	void storeSelection() const {
-		if (!windowId.empty() && !selectedText().empty()) mrvmStoreModelessWindowTableSelection(windowId, controlId, selectedText());
+		if (windowId.empty()) return;
+		const std::string id = selectedText();
+		if (!id.empty()) mrvmStoreModelessWindowTableSelection(windowId, controlId, id);
 	}
 
 	int visibleRows() const noexcept {
@@ -696,9 +691,7 @@ std::string macroUiTreeNodeItem(const std::string &nodeId, const std::string &pa
 }
 
 bool macroUiTreeItemsValid(const std::vector<std::string> &values) {
-	std::vector<MacroUiTreeNode> nodes;
-
-	return parseTreeItems(values, nodes);
+	return parseTreeItems(values, nullptr);
 }
 
 TView *createMacroUiTreeView(const TRect &bounds, TScrollBar *scrollBar, std::vector<std::string> values, unsigned short command, const std::string &windowId, int controlId) {
@@ -739,9 +732,8 @@ std::string macroUiTableRowItem(const std::string &rowId, const std::string &cel
 
 bool macroUiTableItemsValid(const std::vector<std::string> &values) {
 	std::vector<MacroUiTableColumn> columns;
-	std::vector<MacroUiTableRow> rows;
 
-	return parseTableItems(values, columns, rows);
+	return parseTableItems(values, columns, nullptr);
 }
 
 TView *createMacroUiTableView(const TRect &bounds, TScrollBar *scrollBar, std::vector<std::string> values, unsigned short command, const std::string &windowId, int controlId) {

@@ -8,6 +8,7 @@
 #include <tvision/tv.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <cstdlib>
 
 namespace {
@@ -31,50 +32,49 @@ void drawCanvasText(TView &view, TDrawBuffer &buffer, int row, int canvasWidth, 
 }
 
 void drawCanvasFill(TView &view, TDrawBuffer &buffer, int row, int canvasWidth, const MRMacroModelessCanvasCommand &command) {
-	int left = std::max(0, command.x);
-	int right = std::min(canvasWidth, command.x + command.width);
+	const int left = std::max(0, command.x);
+	const std::int64_t right = std::min<std::int64_t>(canvasWidth, static_cast<std::int64_t>(command.x) + command.width);
 
-	if (row < command.y || row >= command.y + command.height || right <= left) return;
+	if (row < command.y || row >= static_cast<std::int64_t>(command.y) + command.height || right <= left) return;
 	buffer.moveChar(static_cast<ushort>(left), ' ', canvasStyle(view, command.style), static_cast<ushort>(right - left));
 }
 
 void drawCanvasLine(TView &view, TDrawBuffer &buffer, int row, int canvasWidth, const MRMacroModelessCanvasCommand &command) {
-	int x = command.x;
-	int y = command.y;
-	const int stepX = command.x < command.x2 ? 1 : -1;
-	const int stepY = command.y < command.y2 ? 1 : -1;
-	const int deltaX = std::abs(command.x2 - command.x);
-	const int deltaY = -std::abs(command.y2 - command.y);
-	int error = deltaX + deltaY;
-	const char glyph = command.text.empty() ? '*' : command.text.front();
+	if (row < std::min(command.y, command.y2) || row > std::max(command.y, command.y2)) return;
+	const std::int64_t x = command.x;
+	const std::int64_t y = command.y;
+	const std::uint64_t dx = std::abs(command.x2 - x);
+	const std::uint64_t dy = std::abs(command.y2 - y);
+	const std::uint64_t distance = std::abs(row - y);
+	std::int64_t first = 0;
+	std::int64_t last = dx;
 
-	for (;;) {
-		if (y == row && x >= 0 && x < canvasWidth) buffer.moveChar(static_cast<ushort>(x), glyph, canvasStyle(view, command.style), 1);
-		if (x == command.x2 && y == command.y2) break;
-		const int doubledError = error * 2;
-
-		if (doubledError >= deltaY) {
-			error += deltaY;
-			x += stepX;
-		}
-		if (doubledError <= deltaX) {
-			error += deltaX;
-			y += stepY;
-		}
+	// Bresenham rounds half steps towards the destination. For a shallow
+	// line invert that rounding to find the entire run on this row.
+	if (dy >= dx && dy != 0) {
+		first = last = (distance * dx + dy / 2) / dy;
+	} else if (dy != 0) {
+		if (distance > 0) first = (distance * dx - dx / 2 + dy - 1) / dy;
+		if (distance < dy) last = ((distance + 1) * dx - dx / 2 - 1) / dy;
 	}
+	const std::int64_t left = std::max<std::int64_t>(0, command.x2 < x ? x - last : x + first);
+	const std::int64_t right = std::min<std::int64_t>(canvasWidth - 1, command.x2 < x ? x - first : x + last);
+	if (right < left) return;
+	const char glyph = command.text.empty() ? '*' : command.text.front();
+	buffer.moveChar(static_cast<ushort>(left), glyph, canvasStyle(view, command.style), static_cast<ushort>(right - left + 1));
 }
 
 void drawCanvasBox(TView &view, TDrawBuffer &buffer, int row, int canvasWidth, const MRMacroModelessCanvasCommand &command) {
 	const int left = command.x;
 	const int top = command.y;
-	const int right = command.x + command.width - 1;
-	const int bottom = command.y + command.height - 1;
-	const TColorAttr attribute = canvasStyle(view, command.style);
+	const std::int64_t right = static_cast<std::int64_t>(left) + command.width - 1;
+	const std::int64_t bottom = static_cast<std::int64_t>(top) + command.height - 1;
 
 	if (command.width <= 0 || command.height <= 0 || row < top || row > bottom) return;
+	const TColorAttr attribute = canvasStyle(view, command.style);
 	if (row == top || row == bottom) {
 		const int visibleLeft = std::max(0, left);
-		const int visibleRight = std::min(canvasWidth - 1, right);
+		const std::int64_t visibleRight = std::min<std::int64_t>(canvasWidth - 1, right);
 
 		if (visibleRight < visibleLeft) return;
 		buffer.moveChar(static_cast<ushort>(visibleLeft), '-', attribute, static_cast<ushort>(visibleRight - visibleLeft + 1));
