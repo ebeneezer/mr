@@ -109,3 +109,20 @@ save-probe:
 MAKE
 HOME="$out" XDG_CONFIG_HOME="$out" "$out/save-probe"
 ```
+
+## Filesystem independence
+
+The follow-up keeps native transfers optional. MR does not identify the filesystem or require shared extents. If a native backup transfer is unavailable, the editor uses a 64 KiB read buffer and the same write loop as the document. Linux resumes from the offsets advanced by the last successful copy. On macOS the editor resets both offsets and truncates only the temporary backup before retrying. I/O errors, exhausted space and quota failures during backup abort the save.
+
+The [follow-up measurements](benchmark-file-fallback.csv) use the same 8 MiB inputs, six timed triples per task and host, one warm-up and all six execution orders. Times are medians in milliseconds. The reference is phase 20 at `c63e0fb`. The last column uses a test build that returns `ENOTSUP` for the optional copy calls. All output digests, byte counts and piece counts matched the original results. On macOS only the backup task uses a native copy call, so the two binary rows there are controls.
+
+| Host | Task | Phase 20 | Updated | Forced fallback |
+| --- | --- | ---: | ---: | ---: |
+| M1 | backup | 11.668 | 11.967 | 12.125 |
+| M1 | binary | 10.243 | 9.435 | 10.196 |
+| M1 | frag | 9.296 | 9.367 | 10.183 |
+| N150 | backup | 6.102 | 6.089 | 19.328 |
+| N150 | binary | 3.505 | 3.499 | 48.835 |
+| N150 | frag | 14.544 | 14.567 | 50.749 |
+
+The N150 passed the physical save checks on Btrfs and tmpfs and backed up across the two mounts. Separate test builds injected unavailable and partial transfers and backup failures for text and binary saves (40 cases on the M1, 44 on the N150). These checks verified the target, backup, held snapshot and cleanup of temporary files. They model transfer outcomes and do not establish performance on other filesystems.

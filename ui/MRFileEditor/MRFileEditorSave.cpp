@@ -18,6 +18,64 @@
 #endif
 
 namespace {
+bool writeBytes(int descriptor, const char *data, std::size_t length) {
+	while (length > 0) {
+		const std::size_t part = std::min<std::size_t>(length, 1u << 30);
+		const ssize_t written = ::write(descriptor, data, part);
+		if (written < 0 && errno == EINTR) continue;
+		if (written <= 0) {
+			if (!written) errno = EIO;
+			return false;
+		}
+		data += written;
+		length -= static_cast<std::size_t>(written);
+	}
+	return true;
+}
+
+bool copyBackupData(int source, int target) {
+#if defined(__APPLE__) || defined(__linux__)
+#if defined(__APPLE__)
+	if (::fcopyfile(source, target, nullptr, COPYFILE_DATA) == 0) return true;
+	const int copyError = errno;
+#else
+	// Both offsets advance on short copies. Verify EOF with a regular read.
+	ssize_t copied;
+	do {
+		copied = ::copy_file_range(source, nullptr, target, nullptr, 1u << 30, 0);
+	} while (copied > 0 || (copied < 0 && errno == EINTR));
+	const int copyError = copied < 0 ? errno : 0;
+#endif
+	// Unsupported acceleration is optional. Propagate actual I/O failures.
+	switch (copyError) {
+		case 0:
+		case EXDEV:
+		case EINVAL:
+		case ENOSYS:
+		case EPERM:
+		case ENOTTY:
+		case ENOTSUP:
+#if ENOTSUP != EOPNOTSUPP
+		case EOPNOTSUPP:
+#endif
+			break;
+		default:
+			return false;
+	}
+#if defined(__APPLE__)
+	// fcopyfile does not report how much of the temporary file it wrote.
+	if (::lseek(source, 0, SEEK_SET) < 0 || ::lseek(target, 0, SEEK_SET) < 0 || ::ftruncate(target, 0) != 0) return false;
+#endif
+#endif
+	char bytes[64 * 1024];
+	for (;;) {
+		const ssize_t count = ::read(source, bytes, sizeof(bytes));
+		if (count < 0 && errno == EINTR) continue;
+		if (count <= 0) return count == 0;
+		if (!writeBytes(target, bytes, static_cast<std::size_t>(count))) return false;
+	}
+}
+
 bool canSaveTextVerbatim(const mr::editor::TextDocument &document, const MRTextSaveOptions &options) {
 	if (options.eofCtrlZ || (options.eofCrLf && !options.legacyLineEndings)) return false;
 	char previous = 0;
@@ -276,20 +334,6 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 		}
 		if (targetExists && ::fchmod(outputDescriptor, originalStatus.st_mode & 07777) != 0) return failWrite();
 	}
-	auto writeBytes = [&](const char *data, std::size_t length) -> bool {
-		while (length > 0) {
-			const std::size_t part = std::min<std::size_t>(length, static_cast<std::size_t>(1024) * 1024 * 1024);
-			ssize_t written = ::write(outputDescriptor, data, part);
-			if (written > 0) {
-				data += written;
-				length -= static_cast<std::size_t>(written);
-				continue;
-			}
-			if (written < 0 && errno == EINTR) continue;
-			return false;
-		}
-		return true;
-	};
 	auto finishWrite = [&]() -> bool {
 		if (::fsync(outputDescriptor) != 0) return failWrite();
 		if (::close(outputDescriptor) != 0) {
@@ -306,44 +350,7 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 				return failWrite();
 			}
 			int sourceDescriptor = privilegedSave ? mrPrivilegedFileBrokerOpenReadOnly(targetPath, saveError) : ::open(outputTargetPath.c_str(), O_RDONLY | O_CLOEXEC);
-			bool copied = sourceDescriptor >= 0;
-#if defined(__APPLE__)
-			if (copied) copied = ::fcopyfile(sourceDescriptor, backupDescriptor, nullptr, COPYFILE_DATA) == 0;
-#else
-			char bytes[65536];
-#if defined(__linux__)
-			// Btrfs can share extents. Both descriptor offsets also advance on
-			// short copies, so the portable fallback starts at the right byte.
-			bool kernelCopy = true;
-#endif
-			while (copied) {
-#if defined(__linux__)
-				if (kernelCopy) {
-					const ssize_t n = ::copy_file_range(sourceDescriptor, nullptr, backupDescriptor, nullptr, 1u << 30, 0);
-					if (n > 0 || (n < 0 && errno == EINTR)) continue;
-					if (n < 0 && errno != EXDEV && errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL && errno != EPERM) {
-						copied = false;
-						break;
-					}
-					kernelCopy = false;
-				}
-#endif
-				ssize_t count = ::read(sourceDescriptor, bytes, sizeof(bytes));
-				if (count == 0) break;
-				if (count < 0) {
-					if (errno == EINTR) continue;
-					copied = false;
-					break;
-				}
-				ssize_t offset = 0;
-				while (offset < count) {
-					ssize_t written = ::write(backupDescriptor, bytes + offset, static_cast<std::size_t>(count - offset));
-					if (written > 0) offset += written;
-					else if (written < 0 && errno == EINTR) continue;
-					else { copied = false; break; }
-				}
-			}
-#endif
+			bool copied = sourceDescriptor >= 0 && copyBackupData(sourceDescriptor, backupDescriptor);
 			if (!copied) saveError = std::strerror(errno);
 			if (sourceDescriptor >= 0) ::close(sourceDescriptor);
 			if (copied && ::fsync(backupDescriptor) != 0) { saveError = std::strerror(errno); copied = false; }
@@ -369,7 +376,7 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 	std::string outputBuffer;
 	auto flushOutput = [&]() -> bool {
 		if (outputBuffer.empty()) return true;
-		const bool written = writeBytes(outputBuffer.data(), outputBuffer.size());
+		const bool written = writeBytes(outputDescriptor, outputBuffer.data(), outputBuffer.size());
 		outputBuffer.clear();
 		return written;
 	};
@@ -389,14 +396,14 @@ bool MRFileEditor::writeDocumentToPath(const char *targetPath, bool interactive)
 			std::size_t offset = 0;
 #if defined(__linux__)
 			if (document.hasMappedOriginal() && chunk.length >= flushThresholdBytes && !privilegedSave) {
-				// Align the destination for filesystems that can share extents.
+				// Write the partial 64 KiB block before offering a bulk transfer.
 				constexpr std::size_t alignment = 64 * 1024;
 				offset = (alignment - position % alignment) % alignment;
-				if (offset && !writeBytes(chunk.data, offset)) return failWrite();
+				if (offset && !writeBytes(outputDescriptor, chunk.data, offset)) return failWrite();
 				offset += document.copyMappedPieceTo(outputDescriptor, i, offset);
 			}
 #endif
-			if (!writeBytes(chunk.data + offset, chunk.length - offset)) return failWrite();
+			if (!writeBytes(outputDescriptor, chunk.data + offset, chunk.length - offset)) return failWrite();
 			position += chunk.length;
 			continue;
 		}
