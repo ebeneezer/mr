@@ -924,6 +924,10 @@ mrmac/mrmac.o: mrmac/mrmac.c mrmac/mrmac.h
 # 2. Dependencies for C++ compilation
 $(CXX_OBJECTS): | $(ABOUT_QUOTES_GENERATED) $(HELP_MARKDOWN_GENERATED)
 $(HELP_CONTEXT_OBJECTS): $(HELP_TOPICS_GENERATED)
+# These Bento consumers compile inline edit-window and document accessors.
+app/router/MRCommandRouterSearchMultiFileSession.o ui/MRBentoBox/MRBentoBoxEvents.o ui/MRBentoBox/MRGdbTerminalPane.o \
+ui/MRBentoHexEditor/MRBentoHexEditor.o ui/MRBentoHexEditor/panes/MRHexPaneWindow.o: \
+ui/MREditWindow.hpp ui/MRTextBuffer.hpp ui/MRFileEditor/MRFileEditor.hpp ui/MRTextBufferModel.hpp piecetable/MRTextDocument.hpp
 app/MREditorApp.o app/MREditorAppMacroRecording.o app/MREditorAppPresentation.o app/MREditorAppStartup.o \
 mrmac/ui/conventional/MRVMScreen.o mrmac/ui/conventional/MRVMScreenState.o: mrmac/ui/conventional/MRVMScreenState.hpp
 app/MRUpdateInstall.o app/commands/MRExternalCommand.o app/commands/MRLogViewer.o app/services/MRGdbSession.o \
@@ -1081,7 +1085,7 @@ mrmac/ui/conventional/MRVMScreen.o: mrmac/ui/conventional/MRVMScreen.cpp mrmac/u
 ui/MRFrame.o: ui/MRFrame.cpp ui/MRBentoBox/MRBentoBox.hpp
 ui/MRBentoBox/MRBentoBoxEvents.o: ui/MRBentoBox/MRBentoBoxEvents.cpp ui/MRBentoBox/MRBentoBox.hpp
 ui/MRBentoBox/MRBentoBoxFileCompare.o: ui/MRBentoBox/MRBentoBoxFileCompare.cpp ui/MRBentoBox/MRBentoBox.hpp
-app/router/MRCommandRouterSearchMultiFileSession.o: app/router/MRCommandRouterSearchMultiFileSession.cpp ui/MRBentoBox/MRBentoBox.hpp
+app/router/MRCommandRouterSearchMultiFileSession.o: app/router/MRCommandRouterSearchMultiFileSession.cpp app/router/MRCommandRouterSearchMultiFileSession.hpp ui/MRBentoBox/MRBentoBox.hpp
 ui/MRBentoBox/MRBentoBoxFileCompareView.o: ui/MRBentoBox/MRBentoBoxFileCompareView.cpp ui/MRBentoBox/MRBentoBox.hpp
 app/commands/MRWorkspaceCommands.o: app/commands/MRWorkspaceCommands.cpp ui/MRBentoBox/MRBentoBox.hpp
 app/commands/MRWindowFileOperations.o: app/commands/MRWindowFileOperations.cpp ui/MRBentoBox/MRBentoBox.hpp ui/MREditWindow.hpp
