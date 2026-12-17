@@ -108,7 +108,7 @@ jobs:
             MR_RELEASE_OUTPUT_DIR="$RUNNER_TEMP/mr-macos-release"
 
       - name: Check the editor in a terminal
-        timeout-minutes: 2
+        timeout-minutes: 5
         shell: bash
         run: |
           if [ "$RUNNER_OS" = macOS ]; then
@@ -141,6 +141,29 @@ jobs:
                   installer, = Path(package).glob('*/install.sh')
                   subprocess.run([*sandbox, '/bin/test', '!', '-r', f'{brew}/bin/brew'], env=environment, check=True)
                   subprocess.run([*sandbox, installer, '--prefix', prefix], cwd=home, env=environment, check=True)
+                  assert not (home / '.zshrc').exists()
+                  shell = dict(environment, SHELL='/bin/zsh', ZDOTDIR=directory)
+                  master, slave = pty.openpty()
+                  try:
+                      os.write(master, b'y\n')
+                      subprocess.run([*sandbox, installer], cwd=home, env=shell, stdin=slave, check=True, timeout=120)
+                  finally:
+                      os.close(slave)
+                      os.close(master)
+                  launcher = home / '.local/bin/mr'
+                  resolved = subprocess.check_output([*sandbox, '/bin/zsh', '-ic', 'command -v mr'],
+                                                     cwd=home, env=shell, text=True).strip()
+                  assert resolved == str(launcher), resolved
+                  previous = launcher.resolve(strict=True)
+                  # Exercise a failed upgrade in the disposable extracted copy.
+                  probe = installer.parent / 'bin/mr'
+                  probe.unlink()
+                  probe.write_text('#!/bin/sh\nexit 137\n')
+                  probe.chmod(0o755)
+                  failed = subprocess.run([*sandbox, installer], cwd=home, env=shell, stdin=subprocess.DEVNULL)
+                  assert failed.returncode == 137 and launcher.resolve(strict=True) == previous
+                  assert list(previous.parents[2].glob('release.*')) == [previous.parents[1]]
+                  subprocess.run([*sandbox, launcher, '--version'], cwd=home, env=shell, check=True)
                   command = [*sandbox, prefix / 'bin/mr', '--run-macro', config / 'macros/MRComfortExtensions.mrmac']
               (config / 'macros').mkdir(parents=True, exist_ok=True)
               document = Path(directory) / 'smoke.txt'
@@ -157,7 +180,7 @@ jobs:
 
               def expect(fragment):
                   output = bytearray()
-                  deadline = time.monotonic() + 15
+                  deadline = time.monotonic() + (120 if package else 15)
                   while fragment not in re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', output):
                       remaining = deadline - time.monotonic()
                       if remaining <= 0 or not select.select([terminal], [], [], remaining)[0]:

@@ -54,11 +54,14 @@ elif [ -e "$launcher" ]; then
 	exit 1
 fi
 
+if [ ! -f "$package/bin/mr" ] || [ ! -x "$package/bin/mr" ]; then
+	printf 'Missing or non-executable bin/mr. Verify the release ZIP checksum and extract it into a new directory.\n' >&2
+	exit 1
+fi
 test -s "$package/bin/mr.hlp"
 test -d "$package/lib"
 test -d "$package/share/mr/macros"
-"$package/bin/mr" --version
-mkdir -p "$prefix/libexec/mr" "$prefix/bin" "$macro_directory"
+mkdir -p "$prefix/libexec/mr"
 bundle=$(mktemp -d "$prefix/libexec/mr/release.XXXXXX")
 link_directory=
 target="../libexec/mr/${bundle##*/}/bin/mr"
@@ -69,7 +72,28 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 1' HUP INT TERM
 chmod 0755 "$bundle"
-cp -R "$package/bin" "$package/lib" "$package/share" "$bundle"
+/bin/cp -R "$package/bin" "$package/lib" "$package/share" "$bundle"
+# Ask macOS to check the executable at its final path before switching launchers.
+if /usr/bin/xattr -p com.apple.quarantine "$bundle/bin/mr" >/dev/null 2>&1; then
+	printf '%s\n' 'If macOS blocks MR, choose Done to keep the file. Verify the ZIP checksum before approving it.' >&2
+fi
+"$bundle/bin/mr" --version || {
+	status=$?
+	if [ "$status" -ne 137 ] || ! /usr/bin/xattr -p com.apple.quarantine "$bundle/bin/mr" >/dev/null 2>&1; then
+		printf 'MR failed its startup check (status %s). The launcher is unchanged.\n' "$status" >&2
+		exit "$status"
+	fi
+	printf '%s\n' 'If you trust this build, use System Settings > Privacy & Security > Open Anyway for mr.' >&2
+	[ -t 0 ] || exit "$status"
+	printf 'Retry after macOS approval? [y/N] ' >&2
+	IFS= read -r retry || exit "$status"
+	case "$retry" in
+		y|Y|yes|YES) "$bundle/bin/mr" --version ;;
+		*) exit "$status" ;;
+	esac
+}
+
+mkdir -p "$prefix/bin" "$macro_directory"
 find "$package/share/mr/macros" -type f -name '*.mrmac' -print |
 	while IFS= read -r macro; do
 		destination="$macro_directory/${macro#"$package/share/mr/macros/"}"
@@ -81,5 +105,25 @@ find "$package/share/mr/macros" -type f -name '*.mrmac' -print |
 
 link_directory=$(mktemp -d "$prefix/bin/.mr-install.XXXXXX")
 ln -s "$target" "$link_directory/mr"
-mv -fh "$link_directory/mr" "$launcher"
+/bin/mv -fh "$link_directory/mr" "$launcher"
 printf 'Installed %s\nUser macros: %s\n' "$launcher" "$macro_directory"
+
+case ":${PATH:-}:" in
+	*":$prefix/bin:"*) exit 0 ;;
+esac
+[ -n "${HOME:-}" ] && [ "$prefix" = "$HOME/.local" ] || exit 0
+printf '%s\n' 'To use mr in this terminal, run the following command.' 'export PATH="$PATH:$HOME/.local/bin"'
+[ -t 0 ] || exit 0
+case "${SHELL:-}" in
+	*/zsh|zsh) ;;
+	*) exit 0 ;;
+esac
+rc="${ZDOTDIR:-$HOME}/.zshrc"
+rule='[[ ":$PATH:" == *":$HOME/.local/bin:"* ]] || export PATH="$PATH:$HOME/.local/bin"'
+grep -Fqx "$rule" "$rc" 2>/dev/null && exit 0
+printf 'Add ~/.local/bin to PATH for new terminals in %s? [y/N] ' "$rc"
+IFS= read -r answer || answer=
+case "$answer" in
+	y|Y|yes|YES)
+		printf '\n# MR user commands\n%s\n' "$rule" >> "$rc" || printf 'Could not update %s.\n' "$rc" >&2 ;;
+esac
